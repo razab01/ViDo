@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  AudioLines,
   FileText,
+  Globe,
   Loader2,
   Mic,
   Paperclip,
@@ -10,6 +12,7 @@ import {
   Send,
   Sparkles,
   Square,
+  Volume2,
   X,
 } from 'lucide-react';
 import { Button, Card } from '../../components/ui';
@@ -52,6 +55,21 @@ import {
   subscribeThreads,
 } from './chatStore';
 import type { ChatMessage, ChatThread } from './chatStore';
+import {
+  robotSpeechAvailable,
+  speakReply,
+  speechAvailable,
+  stopSpeaking,
+  warmRobotVoice,
+} from './speech';
+import {
+  getVoicePersona,
+  readVoicePersonaId,
+  saveVoicePersonaId,
+  VOICE_PERSONAS,
+  voiceIntroduction,
+} from './voicePersonas';
+import { startVoiceRecording } from './voiceRecorder';
 
 export interface ChatLabPageProps {
   userId?: string;
@@ -64,28 +82,31 @@ const SUGGESTIONS = [
   'Book the tasks in my attachment',
 ];
 
+type VoiceChatPhase = 'introducing' | 'speaking' | 'transcribing' | 'hearing' | 'listening';
+
+const VOICE_PHASE_LABEL: Record<VoiceChatPhase, string> = {
+  introducing: 'Introducing',
+  speaking: 'Speaking',
+  transcribing: 'Transcribing',
+  hearing: 'Hearing you',
+  listening: 'Listening',
+};
+
+const VOICE_PHASE_HINT: Record<VoiceChatPhase, string> = {
+  introducing: 'Your voice is saying hello before the microphone opens.',
+  speaking: 'The reply is playing. Your microphone opens again when it ends.',
+  transcribing: 'Turning your speech into text with offline transcription.',
+  hearing: 'I can hear you — keep talking.',
+  listening: 'Speak naturally, or tap “Speak now” if I miss you.',
+};
+
+/** A reply can be spoken by an installed browser voice or the offline robot voice. */
+const voiceOutputAvailable = (): boolean => speechAvailable() || robotSpeechAvailable();
+
 const id = () =>
   typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
-const VOICE_MIME_TYPES = [
-  'audio/webm;codecs=opus',
-  'audio/webm',
-  'audio/ogg;codecs=opus',
-  'audio/mp4',
-];
-
-const voiceMimeType = (): string => {
-  if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return '';
-  return VOICE_MIME_TYPES.find((type) => MediaRecorder.isTypeSupported(type)) ?? '';
-};
-
-const voiceFileExtension = (mime: string): string => {
-  if (mime.includes('ogg')) return 'ogg';
-  if (mime.includes('mp4')) return 'm4a';
-  return 'webm';
-};
 
 const turnsFrom = (messages: ChatMessage[]): ChatTurn[] => {
   const turns: ChatTurn[] = [];
@@ -142,13 +163,31 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
   const [listening, setListening] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceChat, setVoiceChat] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [introducing, setIntroducing] = useState(false);
+  const [voicePersonaId, setVoicePersonaId] = useState(readVoicePersonaId);
+  const [micLevel, setMicLevel] = useState(0);
   /** Staged in the composer; it is posted only with the next chat message. */
   const [pendingDocument, setPendingDocument] = useState<ChatDocument | null>(null);
+  const persona = getVoicePersona(voicePersonaId);
+  const personaRef = useRef(persona);
+  personaRef.current = persona;
   const endRef = useRef<HTMLDivElement | null>(null);
   const documentInputRef = useRef<HTMLInputElement | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
+  const recorderRef = useRef<{ stop: (discard?: boolean) => void } | null>(null);
+  const voiceChatRef = useRef(false);
+  const voiceAvailableRef = useRef<boolean | null>(null);
+  const speakingRef = useRef(false);
+  const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speechWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const introWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const introRunRef = useRef(0);
+  const spokenRef = useRef<{ threadId: string | null; ids: Set<string> }>({
+    threadId: null,
+    ids: new Set(),
+  });
+  const speakNextRef = useRef(false);
 
   useEffect(() => {
     const unsubscribeChats = subscribeThreads(userId, () => {
@@ -180,14 +219,16 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
 
   useEffect(
     () => () => {
-      const recorder = mediaRecorderRef.current;
-      if (recorder) {
-        recorder.onstop = null;
-        if (recorder.state !== 'inactive') recorder.stop();
-      }
-      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
-      mediaRecorderRef.current = null;
-      mediaStreamRef.current = null;
+      voiceChatRef.current = false;
+      if (restartTimerRef.current !== null) clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+      if (speechWatchdogRef.current !== null) clearTimeout(speechWatchdogRef.current);
+      speechWatchdogRef.current = null;
+      if (introWatchdogRef.current !== null) clearTimeout(introWatchdogRef.current);
+      introWatchdogRef.current = null;
+      recorderRef.current?.stop(true);
+      recorderRef.current = null;
+      stopSpeaking();
     },
     []
   );
@@ -201,6 +242,36 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
   const dataset: Dataset | null = active?.dataset ?? initialSnapshot?.dataset ?? null;
   const profile: Profile = active?.profile ?? initialSnapshot?.profile ?? profileData([], []);
   const suggestions = active?.suggestions ?? [];
+  const voiceChatPhase: VoiceChatPhase | null = !voiceChat
+    ? null
+    : introducing
+      ? 'introducing'
+      : speaking
+        ? 'speaking'
+        : transcribing
+          ? 'transcribing'
+          : listening && micLevel > 0.18
+            ? 'hearing'
+            : 'listening';
+  const voiceChatStatus = !voiceChat
+    ? null
+    : introducing
+      ? `${persona.name} is saying hello…`
+      : speaking
+        ? `${persona.name} is speaking…`
+        : transcribing
+          ? 'Listening back…'
+          : listening
+            ? micLevel > 0.18
+              ? 'I can hear you — keep talking.'
+              : 'Listening… tap “Speak now” if I miss you.'
+            : `${persona.name} is listening — speak naturally.`;
+  const voiceMeterWidth =
+    voiceChatPhase === 'introducing' || voiceChatPhase === 'speaking'
+      ? 100
+      : voiceChatPhase === 'transcribing'
+        ? 68
+        : Math.min(100, Math.round(micLevel * 100));
 
   const ask = async (raw: string) => {
     const question = raw.trim();
@@ -436,7 +507,29 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
     }
   };
 
+  const stopVoiceChat = () => {
+    voiceChatRef.current = false;
+    setVoiceChat(false);
+    if (restartTimerRef.current !== null) clearTimeout(restartTimerRef.current);
+    restartTimerRef.current = null;
+    if (speechWatchdogRef.current !== null) clearTimeout(speechWatchdogRef.current);
+    speechWatchdogRef.current = null;
+    if (introWatchdogRef.current !== null) clearTimeout(introWatchdogRef.current);
+    introWatchdogRef.current = null;
+    introRunRef.current += 1;
+    recorderRef.current?.stop(true);
+    recorderRef.current = null;
+    stopSpeaking();
+    speakingRef.current = false;
+    setSpeaking(false);
+    setIntroducing(false);
+    speakNextRef.current = false;
+    setListening(false);
+    setMicLevel(0);
+  };
+
   const startNewChat = () => {
+    stopVoiceChat();
     createThread(userId);
     setInput('');
     setBusy(false);
@@ -473,16 +566,21 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
   };
 
   const submitVoiceNote = async (blob: Blob, name: string) => {
+    stopSpeaking();
+    speakingRef.current = false;
+    setSpeaking(false);
     setVoiceError(null);
     setTranscribing(true);
     try {
       const result = await transcribeAudioWithPython(blob, name);
       const transcript = result.text.trim();
       if (!transcript) {
-        setVoiceError('I did not catch that. Try your voice note again.');
+        setVoiceError(voiceChatRef.current ? 'I did not catch that. Listening again…' : 'I did not catch that. Try your voice note again.');
+        if (voiceChatRef.current) scheduleVoiceChatRestart();
         return;
       }
       setInput(transcript);
+      speakNextRef.current = true;
       await ask(transcript);
     } catch (error) {
       const detail = error instanceof Error ? error.message : '';
@@ -491,67 +589,219 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
           ? 'Offline voice is not ready on this device yet.'
           : 'I could not transcribe that voice note. Try again.'
       );
+      if (voiceChatRef.current) stopVoiceChat();
     } finally {
       setListening(false);
       setTranscribing(false);
     }
   };
 
-  const stopVoiceNote = () => {
-    const recorder = mediaRecorderRef.current;
-    if (recorder && recorder.state !== 'inactive') recorder.stop();
-  };
-
-  const startVoiceNote = async () => {
-    if (listening) {
-      stopVoiceNote();
-      return;
-    }
+  const beginRecording = async (continuous: boolean) => {
     if (busy || transcribing) return;
+    if (recorderRef.current) recorderRef.current.stop(true);
+    stopSpeaking();
+    speakingRef.current = false;
+    setSpeaking(false);
     setVoiceError(null);
 
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setVoiceError('Voice capture is not available in this browser.');
-      return;
+    let available = voiceAvailableRef.current;
+    if (available === null) {
+      available = await isPythonAvailable();
+      voiceAvailableRef.current = available;
     }
-    const available = await isPythonAvailable();
     if (!available) {
       setVoiceError('Offline voice is not ready on this device yet.');
+      if (continuous) stopVoiceChat();
       return;
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaStreamRef.current = stream;
-      const mime = voiceMimeType();
-      const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-      const chunks: Blob[] = [];
-      audioChunksRef.current = chunks;
-
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) chunks.push(event.data);
-      };
-      recorder.onstop = () => {
-        stream.getTracks().forEach((track) => track.stop());
-        if (mediaRecorderRef.current === recorder) mediaRecorderRef.current = null;
-        mediaStreamRef.current = null;
-        const type = recorder.mimeType || mime || 'audio/webm';
-        const blob = new Blob(chunks, { type });
-        const name = `voice-${Date.now()}.${voiceFileExtension(type)}`;
-        void submitVoiceNote(blob, name);
-      };
-
-      mediaRecorderRef.current = recorder;
-      recorder.start();
+      const recorder = await startVoiceRecording({
+        continuous,
+        onLevel: (level) => setMicLevel(level),
+        onNoSpeech: () => {
+          recorderRef.current = null;
+          setListening(false);
+          setMicLevel(0);
+          // Nothing was said, so do not spend an ASR call on six seconds of
+          // room noise. Open the mic again almost immediately.
+          if (voiceChatRef.current) scheduleVoiceChatRestart(150);
+        },
+        onReady: ({ blob, name }) => {
+          recorderRef.current = null;
+          void submitVoiceNote(blob, name);
+        },
+      });
+      recorderRef.current = recorder;
       setListening(true);
-    } catch {
-      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
-      mediaStreamRef.current = null;
-      mediaRecorderRef.current = null;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : '';
       setListening(false);
-      setVoiceError('Microphone access was not granted.');
+      if (continuous) stopVoiceChat();
+      setVoiceError(
+        detail.includes('Voice capture') || detail.includes('Microphone')
+          ? 'Microphone access was not granted.'
+          : 'Voice capture is not available in this browser.'
+      );
     }
   };
+
+  const scheduleVoiceChatRestart = (delay = 600) => {
+    if (!voiceChatRef.current) return;
+    if (restartTimerRef.current !== null) clearTimeout(restartTimerRef.current);
+    restartTimerRef.current = setTimeout(() => {
+      restartTimerRef.current = null;
+      if (
+        voiceChatRef.current &&
+        !recorderRef.current &&
+        !speakingRef.current
+      ) {
+        void beginRecording(true);
+      }
+    }, delay);
+  };
+
+  const startVoiceChat = () => {
+    if (voiceChatRef.current || busy || transcribing) return;
+    if (!voiceOutputAvailable()) {
+      setVoiceError('Spoken replies are not available in this browser.');
+      return;
+    }
+
+    // Load the offline accent engine while the introduction plays, so a
+    // persona without a matching installed voice still speaks on the first turn.
+    void warmRobotVoice();
+    const selected = personaRef.current;
+    const run = introRunRef.current + 1;
+    introRunRef.current = run;
+    voiceChatRef.current = true;
+    setVoiceChat(true);
+    setVoiceError(null);
+    setIntroducing(true);
+    speakingRef.current = true;
+    setSpeaking(true);
+
+    let introDone = false;
+    const finishIntro = () => {
+      if (introDone || introRunRef.current !== run) return;
+      introDone = true;
+      if (introWatchdogRef.current !== null) {
+        clearTimeout(introWatchdogRef.current);
+        introWatchdogRef.current = null;
+      }
+      speakingRef.current = false;
+      setSpeaking(false);
+      setIntroducing(false);
+      if (voiceChatRef.current) void beginRecording(true);
+    };
+
+    // The persona should say its name before the microphone opens, otherwise
+    // the VAD would hear the introduction as user speech. Browsers sometimes
+    // never fire onend, so a short watchdog still opens the mic.
+    introWatchdogRef.current = setTimeout(finishIntro, 9000);
+    const started = speakReply(
+      voiceIntroduction(selected),
+      { onEnd: finishIntro, onError: finishIntro },
+      selected
+    );
+    if (!started) finishIntro();
+  };
+
+  const stopVoiceNote = () => {
+    recorderRef.current?.stop();
+  };
+
+  const startVoiceNote = async () => {
+    if (voiceChatRef.current) return;
+    if (listening) {
+      stopVoiceNote();
+      return;
+    }
+    await beginRecording(false);
+  };
+
+  // Spoken replies are an output adapter: voice-initiated turns and hands-free
+  // voice chat speak their final answer. The "Loaded…" aside is never read aloud.
+  useEffect(() => {
+    const threadId = thread?.id ?? null;
+    const finalAssistant = messages.filter(
+      (message) => message.role === 'assistant' && !message.pending,
+    );
+    if (spokenRef.current.threadId !== threadId) {
+      spokenRef.current = {
+        threadId,
+        ids: new Set(finalAssistant.map((message) => message.id)),
+      };
+    }
+    finalAssistant
+      .filter((message) => message.text.startsWith('Loaded "'))
+      .forEach((message) => spokenRef.current.ids.add(message.id));
+
+    if (!speakNextRef.current && !voiceChatRef.current) {
+      finalAssistant.forEach((message) => spokenRef.current.ids.add(message.id));
+      return;
+    }
+
+    const next = [...finalAssistant]
+      .reverse()
+      .find((message) => !spokenRef.current.ids.has(message.id));
+    if (!next) return;
+
+    spokenRef.current.ids.add(next.id);
+    speakNextRef.current = false;
+    speakingRef.current = true;
+    setSpeaking(true);
+
+    if (speechWatchdogRef.current !== null) {
+      clearTimeout(speechWatchdogRef.current);
+      speechWatchdogRef.current = null;
+    }
+    let spokenDone = false;
+    const finishSpeech = () => {
+      if (spokenDone) return;
+      spokenDone = true;
+      if (speechWatchdogRef.current !== null) {
+        clearTimeout(speechWatchdogRef.current);
+        speechWatchdogRef.current = null;
+      }
+      speakingRef.current = false;
+      setSpeaking(false);
+      scheduleVoiceChatRestart();
+    };
+    const wordCount = next.text.trim().split(/\s+/).filter(Boolean).length;
+    // Some browsers never fire onend after a cancelled utterance. This keeps
+    // the hands-free loop alive even when speech synthesis goes quiet.
+    speechWatchdogRef.current = setTimeout(
+      finishSpeech,
+      Math.min(24000, 2500 + wordCount * 420),
+    );
+
+    const started = speakReply(
+      next.text,
+      {
+        onStart: () => {
+          speakingRef.current = true;
+          setSpeaking(true);
+        },
+        onEnd: finishSpeech,
+        onError: finishSpeech,
+      },
+      personaRef.current
+    );
+    if (!started) {
+      spokenDone = true;
+      if (speechWatchdogRef.current !== null) {
+        clearTimeout(speechWatchdogRef.current);
+        speechWatchdogRef.current = null;
+      }
+      speakingRef.current = false;
+      setSpeaking(false);
+      if (voiceChatRef.current) {
+        setVoiceError('Spoken replies are not available in this browser.');
+        stopVoiceChat();
+      }
+    }
+  }, [messages, thread?.id]);
 
   return (
     <div className="vdb-chat-page p-4 sm:p-6 lg:p-8 max-w-[900px] mx-auto space-y-4">
@@ -633,7 +883,9 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
                     <Sparkles className="w-4 h-4" />
                   </div>
                   <div className="vdb-chat-bubble-assistant max-w-[85%] rounded-2xl rounded-bl-sm border border-[var(--line)] bg-[var(--surface)] px-4 py-3">
-                    <span className="vdb-chat-bubble-label">ViDo</span>
+                    <span className="vdb-chat-bubble-label">
+                      {persona.name} · ViDo
+                    </span>
                     {message.pending ? (
                       <span className="flex items-center gap-2 text-sm text-[var(--muted)]">
                         <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />
@@ -668,6 +920,28 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
             onChange={(event) => void handleDocumentFile(event.target.files?.[0])}
           />
 
+          <div className="vdb-voice-persona-row">
+            <span className="vdb-voice-persona-label" aria-hidden="true">
+              Voice
+            </span>
+            <select
+              aria-label="Voice persona"
+              className="vdb-voice-persona-select bg-[var(--surface)] text-[var(--ink)] border border-[var(--line)]"
+              value={voicePersonaId}
+              onChange={(event) => {
+                const nextId = saveVoicePersonaId(event.target.value);
+                setVoicePersonaId(nextId);
+              }}
+            >
+              {VOICE_PERSONAS.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.name} · {option.region} · {option.gender === 'girl' ? 'Girl voice' : 'Boy voice'}
+                </option>
+              ))}
+            </select>
+            <span className="vdb-voice-persona-region">{persona.continent}</span>
+          </div>
+
           {documentError && (
             <p
               role="alert"
@@ -684,6 +958,74 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
             >
               <AlertCircle className="w-3.5 h-3.5 shrink-0" /> {voiceError}
             </p>
+          )}
+
+          {voiceChat && voiceChatPhase && voiceChatStatus && (
+            <section
+              className={`vdb-voice-session is-${voiceChatPhase}`}
+              aria-label="Voice conversation"
+            >
+              <div className="vdb-voice-session-header">
+                <div className="vdb-voice-orb" aria-hidden="true">
+                  <span className="vdb-voice-orb-glow" />
+                  <span className="vdb-voice-orb-icon">
+                    {voiceChatPhase === 'speaking' || voiceChatPhase === 'introducing' ? (
+                      <Volume2 className="w-5 h-5" />
+                    ) : (
+                      <Mic className="w-5 h-5" />
+                    )}
+                  </span>
+                </div>
+                <div className="vdb-voice-session-body">
+                  <div className="vdb-voice-session-kicker">
+                    <span className="vdb-voice-session-live">
+                      <span className="vdb-voice-live-dot" aria-hidden="true" />
+                      Voice conversation
+                    </span>
+                    <span className="vdb-voice-phase">
+                      {VOICE_PHASE_LABEL[voiceChatPhase]}
+                    </span>
+                  </div>
+                  <p className="vdb-voice-session-name">
+                    {persona.name} <span>· {persona.region}</span>
+                  </p>
+                  <p className="vdb-voice-session-meta">
+                    <Globe className="w-3 h-3" aria-hidden="true" />
+                    {persona.continent}
+                    <span aria-hidden="true">·</span>
+                    {persona.gender === 'girl' ? 'Girl voice' : 'Boy voice'}
+                  </p>
+                  <p role="status" className="vdb-voice-session-status">
+                    {voiceChatStatus}
+                  </p>
+                  <div className="vdb-voice-meter vdb-voice-session-meter" aria-hidden="true">
+                    <span style={{ width: `${voiceMeterWidth}%` }} />
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="vdb-voice-session-end"
+                  onClick={stopVoiceChat}
+                  aria-label="End voice conversation"
+                  title="End voice conversation"
+                >
+                  <Square className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="vdb-voice-session-footer">
+                <button
+                  type="button"
+                  className="vdb-voice-manual vdb-voice-session-manual"
+                  onClick={() => void beginRecording(false)}
+                  disabled={busy || introducing || speaking || transcribing}
+                  aria-label="Speak now manually"
+                >
+                  <AudioLines className="w-3.5 h-3.5" aria-hidden="true" />
+                  Speak now
+                </button>
+                <span>{VOICE_PHASE_HINT[voiceChatPhase]}</span>
+              </div>
+            </section>
           )}
 
           {(pendingDocument ?? thread?.document) && (
@@ -732,7 +1074,7 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
                 size="sm"
                 className={`vdb-voice-btn ${listening ? 'is-listening' : ''}`}
                 onClick={() => void startVoiceNote()}
-                disabled={busy || transcribing}
+                disabled={busy || transcribing || voiceChat}
                 aria-label={listening ? 'Stop voice note' : 'Record voice note'}
                 title={
                   listening
@@ -751,6 +1093,54 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
                   {transcribing ? 'Listening back' : listening ? 'Stop' : 'Voice'}
                 </span>
               </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className={`vdb-voice-chat-btn ${voiceChat ? 'is-on' : ''}`}
+                onClick={() => {
+                  if (voiceChat) stopVoiceChat();
+                  else void startVoiceChat();
+                }}
+                disabled={busy || transcribing || !voiceOutputAvailable()}
+                aria-label={voiceChat ? 'Stop voice chat' : 'Start voice chat'}
+                aria-pressed={voiceChat}
+                title={
+                  voiceOutputAvailable()
+                    ? voiceChat
+                      ? 'End the hands-free voice conversation.'
+                      : 'Hands-free talking: speak, hear the reply, then speak again.'
+                    : 'Voice chat is not available in this browser.'
+                }
+              >
+                {voiceChat ? (
+                  <Square className="w-3.5 h-3.5" />
+                ) : (
+                  <Volume2 className="w-4 h-4" />
+                )}
+                <span className="hidden sm:inline">{voiceChat ? 'End chat' : 'Voice chat'}</span>
+              </Button>
+              {speaking && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="vdb-voice-control-btn is-speaking"
+                  onClick={() => {
+                    if (voiceChat) stopVoiceChat();
+                    else {
+                      stopSpeaking();
+                      speakingRef.current = false;
+                      setSpeaking(false);
+                    }
+                  }}
+                  aria-label="Stop speaking"
+                  title="Stop speaking"
+                >
+                  <Square className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Speaking</span>
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="ghost"

@@ -7,7 +7,7 @@ import { buildSceneFromKey, SCENE_KEYS, SCENE_LABELS, type SceneKey } from './th
 const SCENE_NOTES: Record<SceneKey, string> = {
   'winter-day': 'A slow orbit over wind-carved fast ice and ringed nunataks: emperor adults and chicks huddle near a Weddell seal while an orca surfaces in the meltwater lead under bright, sunless polar light.',
   'winter-night': 'Wide aurora curtains wrap the polar sky, with fine rays, drifting folds, snow, sea ice, and a twelve-second brightness phrase.',
-  'summer-day': 'A real beach day: palms, parasol, surf, and a far-off sailboat.',
+  'summer-day': 'A sailing yacht under full sail, with dolphins, a humpback whale, a sea turtle, a manta ray, a school of fish and gulls all out in the daylight.',
   'summer-night': 'A moonlit dune field with buttes, cacti, a campfire, and quiet desert wildlife.',
   'rainy-day': 'A winding river cuts through emerald canopy; light shafts fall between the showers and a rainbow opens over the far bank.',
   'rainy-night': 'Fireflies, wet leaves, and a soft moonbow carry the rain through a dark emerald forest.',
@@ -16,7 +16,7 @@ const SCENE_NOTES: Record<SceneKey, string> = {
 const SCENE_SEASONS: Record<SceneKey, string> = {
   'winter-day': 'Antarctic / Daylight',
   'winter-night': 'Antarctic / Southern lights',
-  'summer-day': 'Coast / Golden hour',
+  'summer-day': 'Open sea / Daylight',
   'summer-night': 'Desert / After dark',
   'rainy-day': 'Rainforest / After the rain',
   'rainy-night': 'Rainforest / Moonbow',
@@ -38,9 +38,9 @@ export const SeasonalGallery: React.FC = () => {
 
   const spotlightIndex = SCENE_KEYS.indexOf(spotlightKey);
   const spotlightScene = buildSceneFromKey(spotlightKey, autoScene);
-  // The desert scene is presented exactly like the reference: no title, hint,
-  // button, or label is painted over the artwork.
-  const quietStage = spotlightKey === 'summer-night';
+  // The desert and blue-sea studies are presented exactly like their
+  // references: no title, hint, button, or label is painted over the artwork.
+  const quietStage = spotlightKey === 'summer-night' || spotlightKey === 'summer-day';
 
   const applyScene = (key: SceneKey) => {
     setTheme('seasonal');

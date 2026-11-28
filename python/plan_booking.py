@@ -33,7 +33,8 @@ DATE_TOKEN = (
     r"|in\s+\d+\s+days?)"
 )
 
-TIME_TOKEN = r"(?:\d{1,2}:\d{2}\s*(?:am|pm)?|\d{1,2}\s*(?:am|pm))"
+_MERIDIEM = r"(?:a\.?\s*m\.?|p\.?\s*m\.?)"
+TIME_TOKEN = rf"(?:\d{{1,2}}:\d{{2}}\s*{_MERIDIEM}?|\d{{1,2}}\s*{_MERIDIEM})"
 
 _PLAN_NOUN = (
     r"(?:plan|plans|schedule|itinerary|agenda|list|checklist|to-?do|task\s+list)"
@@ -233,6 +234,26 @@ _FILLER_RE = re.compile(
     r"^(?:(?:ok|okay|so|now|and|well|please|hey|hi|yes|yeah|yep|sure)\b[\s,.:-]*)*",
     re.I,
 )
+# Spoken follow-ups often repeat the booking verbs before the actual detail:
+# "Okay, but I wanted to book at 6 a.m. as Morning Walk". Strip that framing
+# only when looking for a missing title; the original task title is untouched.
+_BOOKING_REPLY_LEAD_IN_RE = re.compile(
+    r"^\s*"
+    r"(?:(?:ok|okay|so|well|yeah|yep|yes|sure|thanks|thank\s+you|please)\b[\s,.:-]*)*"
+    r"(?:(?:but|and)\s+)?"
+    r"(?:(?:i\s+)?(?:wanted|want|would\s+like|need|decided)\s+to\s+)?"
+    r"(?:(?:i\s+)?(?:would|will)\s+like\s+to\s+)?"
+    r"(?:(?:to\s+)?(?:book|schedule|create|add|save|set\s*up)\b[\s,.:-]*)?"
+    r"(?:(?:a|an|one|new|my|the|this|that)\s+)*"
+    r"(?:(?:single\s+)?(?:task|tasks|to-?do(?:\s+task)?|todos?|reminders?|plans?|"
+    r"agenda|list)\b[\s,.:-]*)?"
+    r"(?:(?:for|at|on)\s+)?",
+    re.I,
+)
+_TITLE_MARKER_RE = re.compile(
+    r"^\s*(?:(?:as|called|named|title|name)\b|call\s+it)\s+(?P<title>.+?)\s*$",
+    re.I,
+)
 _LEADING_FOR_RE = re.compile(r"^\s*(?:for|about)\s+", re.I)
 # After a date/time is peeled off, phrases like "for tomorrow 4am as meet ..."
 # leave "for ... as" before the real title. Strip only leading connectors;
@@ -386,28 +407,32 @@ def _find_dates(text: str, now: date) -> List[Tuple[str, str]]:
     return found
 
 
+def _is_pm(value: Optional[str]) -> bool:
+    return bool(value) and re.sub(r"\s+", "", value.lower()).startswith("p")
+
+
 def _parse_time(token: str) -> Optional[str]:
     value = re.sub(r"\s+", " ", str(token or "").strip().lower())
-    match = re.fullmatch(r"(\d{1,2}):(\d{2})\s*(am|pm)?", value)
+    match = re.fullmatch(rf"(\d{{1,2}}):(\d{{2}})\s*({_MERIDIEM})?", value)
     if match:
         hour, minute = int(match.group(1)), int(match.group(2))
         meridiem = match.group(3)
         if meridiem:
             if hour == 12:
                 hour = 0
-            hour += 12 if meridiem == "pm" else 0
+            hour += 12 if _is_pm(meridiem) else 0
         if 0 <= hour <= 23 and 0 <= minute <= 59:
             return f"{hour:02d}:{minute:02d}"
         return None
 
-    match = re.fullmatch(r"(\d{1,2})\s*(am|pm)", value)
+    match = re.fullmatch(rf"(\d{{1,2}})\s*({_MERIDIEM})", value)
     if match:
         hour = int(match.group(1))
         if not 1 <= hour <= 12:
             return None
         if hour == 12:
             hour = 0
-        hour += 12 if match.group(2) == "pm" else 0
+        hour += 12 if _is_pm(match.group(2)) else 0
         return f"{hour:02d}:00"
     return None
 
@@ -728,6 +753,7 @@ def _parse_entry(entry: str, now: date) -> Optional[Dict[str, Any]]:
         if cleaned == title:
             break
         title = cleaned
+    title = _clean_title(title)
     task["title"] = title
     return task if title or task["dueDate"] else None
 
@@ -905,7 +931,20 @@ def _document_text(documents: Optional[Sequence[dict]]) -> str:
 def _clean_title(raw: str) -> str:
     text = re.sub(r"\s+", " ", str(raw or "")).strip()
     text = _FILLER_RE.sub("", text).strip(" \t-–—:;,|")
+    text = re.sub(r"[ \t\-–—:;,.|]+$", "", text)
+    if not re.search(r"[A-Za-z0-9]", text):
+        return ""
     return text[:120]
+
+
+def _title_from_reply(reply: str, today: date) -> str:
+    """Find a task name in a spoken clarification without echoing the boilerplate."""
+    cleaned = _DATE_RE.sub(" ", str(reply or ""))
+    cleaned = _TIME_RE.sub(" ", cleaned)
+    cleaned = _BOOKING_REPLY_LEAD_IN_RE.sub("", cleaned, count=1)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" \t-–—:;,|")
+    marker = _TITLE_MARKER_RE.match(cleaned)
+    return _clean_title(marker.group("title") if marker else cleaned)
 
 
 def _next_gap(tasks: List[Dict[str, Any]], today: date) -> Optional[Dict[str, Any]]:
@@ -917,10 +956,17 @@ def _next_gap(tasks: List[Dict[str, Any]], today: date) -> Optional[Dict[str, An
         if title:
             task["title"] = title
         else:
+            task["title"] = ""
+            needs_time = any(item.get("_needsTime") for item in tasks)
+            question = (
+                "What should I call this task, and what time should I use?"
+                if needs_time
+                else "What should I call this task?"
+            )
             return {
                 "taskIndex": index,
                 "field": "title",
-                "question": "What should I call this task?",
+                "question": question,
             }
 
         ambiguous = task.pop("ambiguousDates", None)
@@ -971,6 +1017,18 @@ def _next_gap(tasks: List[Dict[str, Any]], today: date) -> Optional[Dict[str, An
                     "What date should I use instead?"
                 ),
             }
+
+    for index, task in enumerate(tasks):
+        if task.get("_needsTime") and not task.get("dueTime"):
+            title = _clean_title(task.get("title")) or "this task"
+            return {
+                "taskIndex": index,
+                "field": "dueTime",
+                "question": (
+                    f'What time should I use for "{title}"? '
+                    "Try 6 a.m., 9:30 pm, or 17:00."
+                ),
+            }
     return None
 
 
@@ -993,6 +1051,8 @@ def _advance(
     )
     if prefix:
         answer = f"{prefix} {answer}"
+    for task in tasks:
+        task.pop("_needsTime", None)
     return BookingPlan(answer, tasks, None)
 
 
@@ -1016,15 +1076,24 @@ def _apply_reply(
     """Merge a clarification reply. Returns a follow-up question if still unclear."""
     field = str(pending.get("field") or "")
     text = str(reply or "").strip()
+    time_value = _find_time(text)
 
     if field == "title":
-        title = _clean_title(text)
-        if not title:
-            return "What should I call this task?"
         index = int(pending.get("taskIndex") or 0)
         if not 0 <= index < len(tasks):
             return "I lost that task. Please send the details again."
+        title = _title_from_reply(text, today)
+        if not title:
+            if tasks[index].get("_needsTime"):
+                return "What should I call this task, and what time should I use?"
+            return "What should I call this task?"
         tasks[index]["title"] = title
+        if time_value:
+            tasks[index]["dueTime"] = time_value
+            tasks[index].pop("_needsTime", None)
+        dates = _find_dates(text, today)
+        if dates and not tasks[index].get("dueDate"):
+            tasks[index]["dueDate"] = dates[0][1]
         return None
 
     if field in {"dueDate", "startDate"}:
@@ -1045,31 +1114,41 @@ def _apply_reply(
         if field == "dueDate" and isinstance(indices, list) and len(indices) > 1:
             if any(not isinstance(index, int) or not 0 <= index < len(tasks) for index in indices):
                 return "I lost those tasks. Please send the details again."
-            time_value = _find_time(text)
             for index in indices:
                 tasks[index]["dueDate"] = parsed
                 if time_value:
                     tasks[index]["dueTime"] = time_value
+                    tasks[index].pop("_needsTime", None)
             return None
 
         index = int(pending.get("taskIndex") or 0)
         if not 0 <= index < len(tasks):
             return "I lost that task. Please send the details again."
         tasks[index][field] = parsed
-        if field == "dueDate":
-            time_value = _find_time(text)
-            if time_value:
-                tasks[index]["dueTime"] = time_value
+        if field == "dueDate" and time_value:
+            tasks[index]["dueTime"] = time_value
+            tasks[index].pop("_needsTime", None)
+        if not tasks[index].get("title"):
+            title = _title_from_reply(text, today)
+            if title:
+                tasks[index]["title"] = title
         return None
 
     if field == "dueTime":
-        time_value = _find_time(text)
         if not time_value:
             return "What time should I use? Try 9:30 am or 5 pm."
         index = int(pending.get("taskIndex") or 0)
         if not 0 <= index < len(tasks):
             return "I lost that task. Please send the details again."
         tasks[index]["dueTime"] = time_value
+        tasks[index].pop("_needsTime", None)
+        if not tasks[index].get("title"):
+            title = _title_from_reply(text, today)
+            if title:
+                tasks[index]["title"] = title
+        dates = _find_dates(text, today)
+        if dates and not tasks[index].get("dueDate"):
+            tasks[index]["dueDate"] = dates[0][1]
         return None
 
     return "Could you add that detail again?"
@@ -1110,7 +1189,8 @@ def plan(
     if _DOC_REF_REQUEST_RE.search(normalised) and not has_document:
         return no_plan_reply
 
-    if _uses_document_source(normalised, has_document):
+    uses_document_source = _uses_document_source(normalised, has_document)
+    if uses_document_source:
         source = document_source
     else:
         command = _BOOKING_COMMAND_RE.match(normalised) or _PLAN_COMMAND_RE.match(normalised)
@@ -1137,6 +1217,11 @@ def plan(
     tasks = extract_plan_tasks(source, today)
     if not tasks:
         return no_plan_reply
+    # A single described plan such as "book a plan for tomorrow" is incomplete
+    # without a time. Keep the booking open instead of letting the UI fill in a
+    # silent end-of-day default.
+    if not uses_document_source and len(tasks) == 1 and not _find_time(source):
+        tasks[0]["_needsTime"] = True
     return _advance(tasks, today)
 
 

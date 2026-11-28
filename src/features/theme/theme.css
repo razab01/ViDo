@@ -87,30 +87,30 @@
 
 :root[data-theme='seasonal'][data-scene='summer-day'],
 .vdb-art[data-scene='summer-day'] {
-  --season-ink: #2a2118;
-  --season-muted: #6e604f;
-  --season-faint: #9c8c76;
-  --season-line: rgba(80, 58, 30, 0.14);
-  --season-surface: rgba(255, 252, 244, 0.92);
-  --season-glass: rgba(255, 251, 239, 0.18);
-  --season-glass-strong: rgba(255, 252, 244, 0.3);
-  --season-glass-border: rgba(255, 250, 226, 0.46);
-  --season-canvas: #fff8e9;
-  --season-accent: #9a561e;
-  --season-accent-soft: #fbeed6;
-  --season-accent-glass: rgba(154, 86, 30, 0.16);
-  --season-on-accent: #fffdf8;
-  --season-positive: #2f7355;
-  --season-caution: #8f511a;
-  --season-negative: #a34242;
-  --season-negative-glass: rgba(163, 66, 66, 0.14);
-  --season-bg: linear-gradient(180deg, rgba(255, 244, 216, 0.38) 0%, rgba(255, 250, 240, 0.25) 58%, rgba(243, 251, 255, 0.11) 100%);
-  --season-header: rgba(255, 248, 229, 0.86);
-  --season-rail: linear-gradient(180deg, rgba(255, 252, 244, 0.96), rgba(255, 244, 220, 0.94));
-  --particle-color: rgba(255, 242, 178, 0.9);
-  --sky: linear-gradient(180deg, #7fc8e6 0%, #d9f2f4 54%, #fff1cd 100%);
-  --art-glow: rgba(255, 207, 129, 0.44);
-  --scene-color: #a86b3b;
+  --season-ink: #143b55;
+  --season-muted: #4b7187;
+  --season-faint: #7fa3b6;
+  --season-line: rgba(11, 76, 112, 0.16);
+  --season-surface: rgba(248, 253, 255, 0.92);
+  --season-glass: rgba(222, 244, 255, 0.18);
+  --season-glass-strong: rgba(240, 251, 255, 0.3);
+  --season-glass-border: rgba(255, 255, 255, 0.5);
+  --season-canvas: #eaf7ff;
+  --season-accent: #0b5d8a;
+  --season-accent-soft: #e8f4fb;
+  --season-accent-glass: rgba(11, 93, 138, 0.16);
+  --season-on-accent: #ffffff;
+  --season-positive: #1f7a72;
+  --season-caution: #9a681c;
+  --season-negative: #a34262;
+  --season-negative-glass: rgba(163, 66, 98, 0.14);
+  --season-bg: linear-gradient(180deg, rgba(156, 201, 224, 0.38) 0%, rgba(188, 220, 236, 0.25) 58%, rgba(255, 255, 255, 0.11) 100%);
+  --season-header: rgba(232, 248, 255, 0.86);
+  --season-rail: linear-gradient(180deg, rgba(255, 252, 255, 0.96), rgba(232, 248, 255, 0.94));
+  --particle-color: rgba(255, 255, 255, 0.9);
+  --sky: linear-gradient(180deg, #9cc9e0 0%, #bcdcec 100%);
+  --art-glow: rgba(255, 240, 200, 0.4);
+  --scene-color: #1b6b93;
 }
 
 :root[data-theme='seasonal'][data-scene='summer-night'],
@@ -1359,6 +1359,34 @@
   background: var(--season-bg) !important;
 }
 
+:root[data-theme='seasonal'][data-scene$='-night'] .vdb-workspace .vdb-voice-session {
+  color: var(--season-ink) !important;
+  background: var(--season-surface) !important;
+  border-color: var(--season-line) !important;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.3) !important;
+}
+
+:root[data-theme='seasonal'][data-scene$='-night'] :is(
+  .vdb-workspace .vdb-voice-session-name,
+  .vdb-workspace .vdb-voice-session-status,
+  .vdb-workspace .vdb-voice-session-live
+) {
+  color: var(--season-accent) !important;
+}
+
+:root[data-theme='seasonal'][data-scene$='-night'] :is(
+  .vdb-workspace .vdb-voice-session-kicker,
+  .vdb-workspace .vdb-voice-session-meta,
+  .vdb-workspace .vdb-voice-session-footer
+) {
+  color: var(--season-muted) !important;
+}
+
+:root[data-theme='seasonal'][data-scene$='-night'] .vdb-workspace .vdb-voice-orb {
+  color: var(--season-canvas) !important;
+  background: var(--season-accent) !important;
+}
+
 :root[data-theme='seasonal'][data-scene$='-night'] :is(
   .vdb-workspace .vdb-home section:not(.vdb-home-hero) h2,
   .vdb-workspace .vdb-list .vdb-list-header h2,
@@ -2056,4 +2084,24 @@
   box-shadow: none !important;
   backdrop-filter: blur(8px) saturate(1.2);
   -webkit-backdrop-filter: blur(8px) saturate(1.2);
+}
+
+/* Daytime seasonal: the application footer (profile, Settings, Sign Out) is the
+   only rail area that still had its own panel. Match the Converse rail's
+   fully transparent "Back to application" surface without changing anything else. */
+:root[data-theme='seasonal'][data-scene]:not([data-scene$='-night']) .vdb-workspace :is(
+  .vdb-rail-footer,
+  .vdb-rail-profile,
+  .vdb-rail-footer-link,
+  .vdb-rail-footer-link-active,
+  .vdb-rail-footer-link:hover,
+  .vdb-rail-signout
+) {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }

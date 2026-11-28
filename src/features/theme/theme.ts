@@ -92,7 +92,7 @@ const RAINY_MONTHS: Record<string, number[]> = {
 const SCENE_COPY: Record<SceneKey, { label: string; verb: string }> = {
   'winter-day': { label: 'Winter day', verb: 'Bright polar daylight over fast ice, an emperor colony, a Weddell seal, and ringed nunataks' },
   'winter-night': { label: 'Winter night', verb: 'Aurora australis above Antarctic ice' },
-  'summer-day': { label: 'Summer day', verb: 'A sunlit beach with palms and a sailboat' },
+  'summer-day': { label: 'Summer day', verb: 'A sailing yacht under full sail with dolphins, a humpback whale, a sea turtle, a manta ray, fish and gulls in daylight' },
   'summer-night': { label: 'Summer night', verb: 'A silver desert after dark, with a campfire and its nocturnal wildlife' },
   'rainy-day': { label: 'Rainy day', verb: 'A rainforest river after the storm' },
   'rainy-night': { label: 'Rainy night', verb: 'A moonlit rainforest river with fireflies and a moonbow' },

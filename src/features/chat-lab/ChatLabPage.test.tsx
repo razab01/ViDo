@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ChatLabPage } from './ChatLabPage';
 import {
   extractDocumentWithPython,
@@ -9,6 +9,18 @@ import {
 } from '../ml-lab/pythonApi';
 import { answerLocally } from './chatBrain';
 import { getActiveChatId, readThreads, resetChatStore } from './chatStore';
+import {
+  robotSpeechAvailable,
+  speakReply,
+  speechAvailable,
+  warmRobotVoice,
+} from './speech';
+import {
+  getVoicePersona,
+  VOICE_PERSONA_STORAGE_KEY,
+  voiceIntroduction,
+} from './voicePersonas';
+import { startVoiceRecording } from './voiceRecorder';
 import { getTodayDateString } from '../../utils/dateUtils';
 
 const tomorrowDateString = (): string => {
@@ -32,20 +44,61 @@ vi.mock('./chatBrain', async () => {
   };
 });
 
+vi.mock('./speech', () => ({
+  speechAvailable: vi.fn(() => true),
+  robotSpeechAvailable: vi.fn(() => true),
+  warmRobotVoice: vi.fn(async () => {}),
+  speakReply: vi.fn(
+    (
+      _text: string,
+      handlers?: { onEnd?: () => void },
+      _persona?: { id: string; name: string }
+    ) => {
+      handlers?.onEnd?.();
+      return true;
+    }
+  ),
+  stopSpeaking: vi.fn(),
+}));
+
+vi.mock('./voiceRecorder', () => ({
+  startVoiceRecording: vi.fn(),
+}));
+
 const mockedAvailable = vi.mocked(isPythonAvailable);
 const mockedAnswer = vi.mocked(answerWithPython);
 const mockedLocal = vi.mocked(answerLocally);
 const mockedExtract = vi.mocked(extractDocumentWithPython);
 const mockedTranscribe = vi.mocked(transcribeAudioWithPython);
+const mockedSpeakReply = vi.mocked(speakReply);
+const mockedSpeechAvailable = vi.mocked(speechAvailable);
+const mockedRobotSpeechAvailable = vi.mocked(robotSpeechAvailable);
+const mockedWarmRobotVoice = vi.mocked(warmRobotVoice);
+const mockedStartVoiceRecording = vi.mocked(startVoiceRecording);
+
+let voiceReady:
+  | ((recording: { blob: Blob; name: string }) => void)
+  | undefined;
+let voiceNoSpeech: (() => void) | undefined;
+const voiceStopMock = vi.fn();
 
 describe('ChatLabPage', () => {
   let originalMediaDevices: PropertyDescriptor | undefined;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockedSpeechAvailable.mockReturnValue(true);
+    mockedRobotSpeechAvailable.mockReturnValue(true);
     localStorage.clear();
     resetChatStore();
     originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+    voiceReady = undefined;
+    voiceNoSpeech = undefined;
+    mockedStartVoiceRecording.mockImplementation(async ({ onReady, onNoSpeech }) => {
+      voiceReady = onReady;
+      voiceNoSpeech = onNoSpeech;
+      return { stop: voiceStopMock };
+    });
     mockedAvailable.mockResolvedValue(true);
     mockedAnswer.mockResolvedValue('Spain has no president; the head of state is King Felipe VI.');
     mockedLocal.mockResolvedValue('India is a country in South Asia.');
@@ -387,49 +440,110 @@ describe('ChatLabPage', () => {
       return 'Got it — I’m booking 1 task now.';
     });
 
-    class MockMediaRecorder {
-      static isTypeSupported = () => true;
-      state: 'inactive' | 'recording' = 'inactive';
-      mimeType = 'audio/webm';
-      ondataavailable: ((event: { data: Blob }) => void) | null = null;
-      onstop: (() => void) | null = null;
-
-      start() {
-        this.state = 'recording';
-      }
-
-      stop() {
-        this.state = 'inactive';
-        this.ondataavailable?.({ data: new Blob(['voice'], { type: this.mimeType }) });
-        this.onstop?.();
-      }
-    }
-    vi.stubGlobal('MediaRecorder', MockMediaRecorder);
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: {
-        getUserMedia: vi.fn().mockResolvedValue({
-          getTracks: () => [{ stop: vi.fn() }],
-        }),
-      },
-    });
-
     render(<ChatLabPage onCreateTask={onCreateTask} />);
     await screen.findByText('Start a conversation');
 
     fireEvent.click(screen.getByRole('button', { name: /record voice note/i }));
-    const stopButton = await screen.findByRole('button', { name: /stop voice note/i });
-    fireEvent.click(stopButton);
+    await waitFor(() => expect(mockedStartVoiceRecording).toHaveBeenCalledTimes(1));
+    expect(mockedStartVoiceRecording).toHaveBeenCalledWith(
+      expect.objectContaining({ continuous: false })
+    );
+    await act(async () => {
+      voiceReady?.({
+        blob: new Blob(['voice'], { type: 'audio/webm' }),
+        name: 'voice-test.webm',
+      });
+    });
 
     await waitFor(() => expect(mockedTranscribe).toHaveBeenCalledTimes(1));
     expect(mockedTranscribe.mock.calls[0][1]).toMatch(/^voice-.*\.webm$/);
     expect(await screen.findByText(transcript)).toBeInTheDocument();
     expect(await screen.findByText(/All set — I booked "morning walk"/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mockedSpeakReply).toHaveBeenCalledWith(
+        expect.stringContaining('All set — I booked "morning walk"'),
+        expect.any(Object),
+        expect.objectContaining({ id: 'amara', name: 'Amara' })
+      )
+    );
     expect(onCreateTask).toHaveBeenCalledTimes(1);
     expect(onCreateTask).toHaveBeenCalledWith(
       expect.objectContaining({ title: 'morning walk', dueDate, dueTime: '04:00' })
     );
     expect(screen.queryByText('tiny')).not.toBeInTheDocument();
+  });
+
+  it('keeps a hands-free voice chat going by listening again after each reply', async () => {
+    mockedTranscribe.mockResolvedValue({ text: 'hello there', model: 'tiny' });
+    mockedAnswer.mockResolvedValue('Hello! How can I help?');
+    render(<ChatLabPage />);
+    await screen.findByText('Start a conversation');
+
+    fireEvent.click(screen.getByRole('button', { name: /start voice chat/i }));
+    await waitFor(() => expect(mockedStartVoiceRecording).toHaveBeenCalledTimes(1));
+    expect(mockedStartVoiceRecording).toHaveBeenCalledWith(
+      expect.objectContaining({ continuous: true })
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(/listening/i);
+
+    await act(async () => {
+      voiceReady?.({
+        blob: new Blob(['voice'], { type: 'audio/webm' }),
+        name: 'voice-chat-1.webm',
+      });
+    });
+
+    expect(await screen.findByText('hello there')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mockedSpeakReply).toHaveBeenCalledWith(
+        expect.stringContaining('Hello!'),
+        expect.any(Object),
+        expect.objectContaining({ id: 'amara', name: 'Amara' })
+      )
+    );
+    await waitFor(
+      () => expect(mockedStartVoiceRecording).toHaveBeenCalledTimes(2),
+      { timeout: 2000 }
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /stop voice chat/i }));
+    expect(voiceStopMock).toHaveBeenCalledWith(true);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('reopens the mic after pure silence without sending it to transcription', async () => {
+    render(<ChatLabPage />);
+    await screen.findByText('Start a conversation');
+
+    fireEvent.click(screen.getByRole('button', { name: /start voice chat/i }));
+    await waitFor(() => expect(mockedStartVoiceRecording).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      voiceNoSpeech?.();
+    });
+
+    await waitFor(() => expect(mockedStartVoiceRecording).toHaveBeenCalledTimes(2), {
+      timeout: 2000,
+    });
+    expect(mockedTranscribe).not.toHaveBeenCalled();
+  });
+
+  it('offers a manual speak fallback while hands-free voice chat is on', async () => {
+    render(<ChatLabPage />);
+    await screen.findByText('Start a conversation');
+
+    fireEvent.click(screen.getByRole('button', { name: /start voice chat/i }));
+    await waitFor(() => expect(mockedStartVoiceRecording).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /speak now manually/i }));
+    });
+
+    await waitFor(() => expect(mockedStartVoiceRecording).toHaveBeenCalledTimes(2));
+    expect(mockedStartVoiceRecording.mock.calls[1][0]).toEqual(
+      expect.objectContaining({ continuous: false })
+    );
+    expect(voiceStopMock).toHaveBeenCalledWith(true);
   });
 
   it('books a described task instead of answering the attachment', async () => {
@@ -651,5 +765,92 @@ describe('ChatLabPage', () => {
     expect(await screen.findByText(/no calendar due date/i)).toBeInTheDocument();
     expect(screen.queryByText(/What due date should I use\? Try/)).not.toBeInTheDocument();
     expect(mockedAnswer).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers named regional personas and introduces the chosen one before voice chat', async () => {
+    render(<ChatLabPage />);
+    await screen.findByText('Start a conversation');
+
+    const selector = screen.getByLabelText('Voice persona') as HTMLSelectElement;
+    expect(selector.options).toHaveLength(16);
+    expect(selector.options[0].textContent).toContain('Amara');
+    expect(selector.options[0].textContent).toContain('Girl voice');
+    expect(selector.options[1].textContent).toContain('Boy voice');
+
+    fireEvent.change(selector, { target: { value: 'kenji' } });
+    expect(localStorage.getItem(VOICE_PERSONA_STORAGE_KEY)).toBe('kenji');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /start voice chat/i }));
+    });
+    expect(mockedWarmRobotVoice).toHaveBeenCalled();
+    expect(mockedSpeakReply).toHaveBeenCalledWith(
+      voiceIntroduction(getVoicePersona('kenji')),
+      expect.objectContaining({ onEnd: expect.any(Function) }),
+      expect.objectContaining({ id: 'kenji', name: 'Kenji' })
+    );
+    const spokenIntro = mockedSpeakReply.mock.calls[0][0] as string;
+    expect(spokenIntro).toContain("I'm Kenji");
+    expect(spokenIntro).toContain('How are you?');
+    expect(spokenIntro).toContain('I will book a task');
+    expect(spokenIntro).not.toContain('East Asia');
+    await waitFor(() => expect(mockedStartVoiceRecording).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: /stop voice chat/i }));
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('enables voice chat through the offline robot when browser speech is missing', async () => {
+    mockedSpeechAvailable.mockReturnValue(false);
+    render(<ChatLabPage />);
+    await screen.findByText('Start a conversation');
+
+    const startButton = screen.getByRole('button', { name: /start voice chat/i });
+    expect(startButton).toBeEnabled();
+
+    fireEvent.click(startButton);
+    expect(mockedWarmRobotVoice).toHaveBeenCalled();
+    await waitFor(() => expect(mockedStartVoiceRecording).toHaveBeenCalledTimes(1));
+  });
+
+  it('shows a modern voice-session card with the selected regional voice identity', async () => {
+    render(<ChatLabPage />);
+    await screen.findByText('Start a conversation');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /start voice chat/i }));
+    });
+
+    const session = screen.getByRole('region', { name: /voice conversation/i });
+    expect(session).toHaveTextContent('Amara');
+    expect(session).toHaveTextContent('West Africa');
+    expect(session).toHaveTextContent('Africa');
+    expect(session).toHaveTextContent('Girl voice');
+    expect(session).toHaveTextContent(/saying hello|listening/i);
+    expect(screen.getByRole('status')).toHaveTextContent(/listening|saying hello/i);
+    expect(
+      screen.getByRole('button', { name: /end voice conversation/i })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /speak now manually/i })
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /end voice conversation/i }));
+    expect(
+      screen.queryByRole('region', { name: /voice conversation/i })
+    ).not.toBeInTheDocument();
+  });
+
+  it('remembers the selected persona after remounting', async () => {
+    const first = render(<ChatLabPage />);
+    await first.findByText('Start a conversation');
+    fireEvent.change(screen.getByLabelText('Voice persona'), {
+      target: { value: 'valentina' },
+    });
+    first.unmount();
+
+    render(<ChatLabPage />);
+    await screen.findByText('Start a conversation');
+    expect(screen.getByLabelText('Voice persona')).toHaveValue('valentina');
   });
 });

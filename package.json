@@ -26,6 +26,7 @@
     "emu:import": "firebase emulators:start --import ./firebase-export-local --export-on-exit --project demo-vido"
   },
   "dependencies": {
+    "@spelling-creator/spellophone": "^0.2.1",
     "@supabase/supabase-js": "^2.119.2",
     "firebase": "^13.4.0",
     "lucide-react": "^1.16.0",

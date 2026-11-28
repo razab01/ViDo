@@ -272,7 +272,7 @@ export async function transcribeAudioWithPython(
   return post<PythonTranscription>(
     '/transcribe',
     { name, content: toBase64(new Uint8Array(await blob.arrayBuffer())) },
-    90000
+    180000
   );
 }
 

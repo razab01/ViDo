@@ -49,6 +49,7 @@ import {
   warmPythonPrediction,
 } from './pythonApi';
 import { TrainingProgress } from './WorkingIndicator';
+import './ml-lab.css';
 
 export interface MLLabPageProps {
   userId?: string;
@@ -475,10 +476,14 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
   }, [deadlineRow, result, selectedArtifact, completionLabelIndex, pythonContext, warmedKey, deadlineKey]);
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-[1500px] mx-auto space-y-5">
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
+    <div className="vdb-ml-lab p-4 sm:p-6 lg:p-8 max-w-[1500px] mx-auto space-y-5">
+      <header className="vdb-ml-hero">
+        <div className="vdb-ml-hero-main">
+          <div className="vdb-ml-kicker">
+            <span className="vdb-ml-kicker-dot" />
+            <span>ML LAB / ADAPTIVE LEARNING</span>
+          </div>
+          <div className="vdb-ml-badges">
             <Badge variant="accent" size="sm">Simple mode</Badge>
             <Badge variant={backendLabel.startsWith('PyTorch') ? 'success' : 'neutral'} size="sm">
               {backendLabel}
@@ -487,13 +492,18 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
               <Badge variant="success" size="sm">Saved · {savedLabel}</Badge>
             )}
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--ink)]">Learn from your file</h1>
+          <h1 className="text-3xl font-bold tracking-tight text-[var(--ink)]">Learn from your file</h1>
           <p className="text-sm text-[var(--muted)] max-w-2xl">
             Upload a CSV or spreadsheet. ViDo works out the columns, learns from the data, and lets you ask
             questions about it — no setup needed.
           </p>
+          <div className="vdb-ml-hero-strip">
+            <span>10 deep models</span>
+            <span>one shared backbone</span>
+            <span>seasonal live canvas</span>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="vdb-ml-hero-actions">
           <Button
             variant="ghost"
             size="sm"
@@ -505,7 +515,7 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
           <Button variant="secondary" size="sm" onClick={loadDemo} disabled={busy || training}>
             <Sparkles className="w-4 h-4" /> Load demo data
           </Button>
-          <label className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-sm bg-[var(--accent)] text-white font-medium shadow-sm hover:opacity-90 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
+          <label className="vdb-ml-upload">
             <Upload className="w-4 h-4" />
             {busy ? 'Reading…' : 'Upload file'}
             <input
@@ -521,7 +531,7 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
       </header>
 
       {error && (
-        <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-[var(--red)]/30 bg-[var(--red-soft)] text-[var(--red)] px-4 py-3 text-sm">
+        <div role="alert" className="vdb-ml-alert flex items-start gap-2.5 px-4 py-3 text-sm">
           <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
           <span>{error}</span>
         </div>
@@ -531,7 +541,7 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
         <div
           role="status"
           aria-live="polite"
-          className="flex items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-4 py-2.5 text-xs text-[var(--muted)]"
+          className="vdb-ml-status flex items-center gap-2 px-4 py-2.5 text-xs"
         >
           <span className={`w-2 h-2 rounded-full shrink-0 ${busy ? 'bg-[var(--amber)] animate-pulse' : 'bg-[var(--green)]'}`} />
           <span className="truncate">{status}</span>
@@ -542,7 +552,7 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
         return showAdvanced ? (
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.55fr)] gap-5 items-start">
         <div className="space-y-5">
-          <Card>
+          <Card className="vdb-ml-card vdb-ml-schema">
             <div className="flex items-center justify-between gap-3 mb-4">
               <h2 className="text-sm font-bold flex items-center gap-2">
                 <Database className="w-4 h-4 text-[var(--accent)]" /> Dataset & schema
@@ -612,7 +622,7 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
             )}
           </Card>
 
-          <Card>
+          <Card className="vdb-ml-card vdb-ml-controls">
             <h2 className="text-sm font-bold mb-4 flex items-center gap-2">
               <BarChart3 className="w-4 h-4 text-[var(--accent)]" /> Training controls
             </h2>
@@ -738,12 +748,16 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
 
         function renderMain() {
           return (
-        <div className="space-y-5">
-          {training && <TrainingProgress progress={progressPercent} detail={showAdvanced ? progress.label : undefined} />}
+        <div className="vdb-ml-main space-y-5">
+          {training && (
+            <div className="vdb-ml-training">
+              <TrainingProgress progress={progressPercent} detail={showAdvanced ? progress.label : undefined} />
+            </div>
+          )}
 
           {!result && !training ? (
-            <Card>
-              <div className="rounded-lg border border-dashed border-[var(--line)] px-6 py-12 text-center">
+            <Card className="vdb-ml-card vdb-ml-empty">
+              <div className="vdb-ml-empty-inner">
                 <Sparkles className="w-7 h-7 text-[var(--faint)] mx-auto mb-3" />
                 <h2 className="text-sm font-bold mb-1">No file yet — knowledge is ready</h2>
                 <p className="text-xs text-[var(--muted)]">
@@ -755,21 +769,21 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
             <>
               {result && (
               <>
-              <Card>
-                <div className="flex flex-wrap items-start justify-between gap-3">
+              <Card className="vdb-ml-card vdb-ml-overview">
+                <div className="vdb-ml-overview-top">
                   <div>
                     <div className="flex items-center gap-2 mb-1">
                       <Badge variant="success">Ready</Badge>
                       {showAdvanced && result.binned && <Badge variant="accent" size="sm">Target auto-binned</Badge>}
                       {showAdvanced && result.capped && <Badge variant="warning" size="sm">Capped at 1,200 rows</Badge>}
                     </div>
-                    <h2 className="text-lg font-bold">Your models are trained</h2>
+                    <h2 className="text-xl font-bold">Your models are trained</h2>
                     <p className="text-xs text-[var(--muted)] mt-1">
                       Learned from {result.dataset.rows.length} rows and saved for this account.
                     </p>
                   </div>
-                  <div className="text-right">
-                    <div className="text-2xl font-black text-[var(--green)]">{metricText(result.best.acc)}</div>
+                  <div className="vdb-ml-best">
+                    <div className="vdb-ml-best-value">{metricText(result.best.acc)}</div>
                     <div className="text-[11px] text-[var(--muted)]">
                       {datasetLoaded ? 'accuracy on test rows' : 'upload data to see accuracy'}
                     </div>
@@ -777,22 +791,33 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
                 </div>
 
                 {datasetLoaded && (
-                  <div className="mt-4">
-                    <div className="text-xs font-semibold mb-2">All model scores</div>
-                    <div className="max-h-48 overflow-auto pr-1 space-y-1.5">
-                      {result.metrics.map((metric) => (
+                  <div className="vdb-ml-scores">
+                    <div className="vdb-ml-section-label">All model scores</div>
+                    <div className="vdb-ml-score-grid">
+                      {result.metrics.map((metric, index) => (
                         <div
                           key={metric.n}
-                          className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] ${
-                            metric.n === result.best.n
-                              ? 'border-[var(--green)] bg-[var(--green-soft)]'
-                              : 'border-[var(--line)] bg-[var(--canvas)]'
+                          className={`vdb-ml-score ${
+                            metric.n === result.best.n ? 'vdb-ml-score--best' : ''
                           }`}
                         >
-                          <span className="font-medium truncate">{metric.err ? '⚠ ' : ''}{metric.n}</span>
-                          <span className="font-mono whitespace-nowrap">
-                            {metric.err ? 'failed' : `${metricText(metric.acc)} · F1 macro ${metricText(metric.F)}`}
-                          </span>
+                          <div className="vdb-ml-score-rank">
+                            {String(index + 1).padStart(2, '0')}
+                            {metric.n === result.best.n ? ' / BEST' : ''}
+                          </div>
+                          <div className="vdb-ml-score-name">{metric.err ? '⚠ ' : ''}{metric.n}</div>
+                          <div className="vdb-ml-score-values">
+                            <strong>{metric.err ? 'failed' : metricText(metric.acc)}</strong>
+                            <span>F1 macro {metric.err ? '—' : metricText(metric.F)}</span>
+                          </div>
+                          <div
+                            className="vdb-ml-score-bar"
+                            style={{
+                              transform: metric.err
+                                ? 'scaleX(0)'
+                                : `scaleX(${Math.max(0.06, Math.min(1, metric.acc))})`,
+                            }}
+                          />
                         </div>
                       ))}
                     </div>
@@ -805,19 +830,19 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
                       {result.best.n} · {result.metrics.length} deep models compared
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                      <div className="rounded-lg bg-[var(--canvas)] border border-[var(--line)] p-2.5">
+                      <div className="vdb-ml-stat rounded-lg bg-[var(--canvas)] border border-[var(--line)] p-2.5">
                         <div className="text-[var(--faint)]">Precision</div>
                         <div className="font-bold">{metricText(result.best.P)}</div>
                       </div>
-                      <div className="rounded-lg bg-[var(--canvas)] border border-[var(--line)] p-2.5">
+                      <div className="vdb-ml-stat rounded-lg bg-[var(--canvas)] border border-[var(--line)] p-2.5">
                         <div className="text-[var(--faint)]">Recall</div>
                         <div className="font-bold">{metricText(result.best.R)}</div>
                       </div>
-                      <div className="rounded-lg bg-[var(--canvas)] border border-[var(--line)] p-2.5">
+                      <div className="vdb-ml-stat rounded-lg bg-[var(--canvas)] border border-[var(--line)] p-2.5">
                         <div className="text-[var(--faint)]">F1 macro</div>
                         <div className="font-bold">{metricText(result.best.F)}</div>
                       </div>
-                      <div className="rounded-lg bg-[var(--canvas)] border border-[var(--line)] p-2.5">
+                      <div className="vdb-ml-stat rounded-lg bg-[var(--canvas)] border border-[var(--line)] p-2.5">
                         <div className="text-[var(--faint)]">Split</div>
                         <div className="font-bold">{result.trainSize}/{result.testSize}</div>
                       </div>
@@ -852,7 +877,7 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
                 )}
               </Card>
 
-              <Card>
+              <Card className="vdb-ml-card vdb-ml-probability">
                 <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
                   <div>
                     <h2 className="text-sm font-bold">Model probability</h2>
@@ -862,8 +887,8 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
                   </div>
                   <Badge size="sm" variant="neutral">{selectedArtifact?.name ?? result.best.n}</Badge>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                  <label className="block text-xs font-semibold text-[var(--muted)]">
+                <div className="vdb-ml-probability-grid grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                  <label className="vdb-ml-field block text-xs font-semibold text-[var(--muted)]">
                     Model
                     <select
                       aria-label="Model"
@@ -876,7 +901,7 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
                       ))}
                     </select>
                   </label>
-                  <label className="block text-xs font-semibold text-[var(--muted)]">
+                  <label className="vdb-ml-field block text-xs font-semibold text-[var(--muted)]">
                     Task
                     <input
                       aria-label="Task for deadline probability"
@@ -886,7 +911,7 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
                       className="w-full mt-1.5 rounded-lg border border-[var(--line)] bg-[var(--canvas)] px-2.5 py-2 text-xs"
                     />
                   </label>
-                  <label className="block text-xs font-semibold text-[var(--muted)]">
+                  <label className="vdb-ml-field block text-xs font-semibold text-[var(--muted)]">
                     Deadline
                     <input
                       type="date"
@@ -897,7 +922,7 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
                     />
                   </label>
                 </div>
-                <div className="mt-3 flex flex-wrap items-end justify-between gap-3 rounded-lg bg-[var(--canvas)] border border-[var(--line)] p-3">
+                <div className="vdb-ml-probability-result mt-3 flex flex-wrap items-end justify-between gap-3 p-3">
                   <div>
                     <div className="text-[11px] text-[var(--muted)]">
                       Chance of completing within {deadlineDate || 'the selected deadline'}
@@ -908,7 +933,7 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
                         : 'Load a dataset to see estimates'}
                     </div>
                   </div>
-                  <div data-testid="deadline-probability" className="text-2xl font-black text-[var(--green)]">
+                  <div data-testid="deadline-probability" className="vdb-ml-probability-value">
                     {deadlineProbability === null ? '—' : formatConfidence(deadlineProbability)}
                   </div>
                 </div>
@@ -920,7 +945,7 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
               </Card>
 
               {showAdvanced && (
-                <Card>
+                <Card className="vdb-ml-card vdb-ml-tokenizer">
                   <h2 className="text-sm font-bold mb-3">Tokenizer verification</h2>
                   <p className="text-xs text-[var(--muted)] mb-3">{result.tokenizerNote}</p>
                   {result.tokenizerWarning && (
@@ -964,7 +989,7 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
 
               {showAdvanced && (
                 <>
-              <Card>
+              <Card className="vdb-ml-card vdb-ml-suggestions">
                 <div className="flex items-center justify-between gap-2 mb-3">
                   <h2 className="text-sm font-bold flex items-center gap-2">
                     <Sparkles className="w-4 h-4 text-[var(--accent)]" /> Suggestions
@@ -989,7 +1014,7 @@ export const MLLabPage: React.FC<MLLabPageProps> = ({ userId = 'demo-user-uid' }
                 </div>
               </Card>
 
-              <Card>
+              <Card className="vdb-ml-card vdb-ml-predict">
                 <h2 className="text-sm font-bold mb-3">Try a prediction</h2>
                 <div className="space-y-3">
                   {predictionFields.map((column) =>

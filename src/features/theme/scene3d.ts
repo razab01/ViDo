@@ -244,65 +244,6 @@ function addSky(context: WorldContext, stops: ColorStop[]): void {
   context.world.add(mesh);
 }
 
-/**
- * Procedural polar sky: a deep vertical gradient, a faint green horizon glow,
- * a soft diagonal milky band, and tiny stars that twinkle on the same
- * twelve-second cycle as the aurora. No textures, no generated scene images.
- */
-function addAuroraSky(context: WorldContext): void {
-  const material = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uLoop: { value: 12 },
-    },
-    vertexShader: `
-      varying vec3 vDirection;
-      void main() {
-        vDirection = position;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      precision highp float;
-      uniform float uTime;
-      uniform float uLoop;
-      varying vec3 vDirection;
-
-      void main() {
-        vec3 d = normalize(vDirection);
-        float y = max(d.y, 0.0);
-        float t = 6.2831853 * uTime / uLoop;
-
-        vec3 color = mix(vec3(0.012, 0.042, 0.078), vec3(0.002, 0.008, 0.026), pow(y, 0.45));
-        color += vec3(0.0, 0.10, 0.06) *
-          exp(-abs(d.y - 0.12) * 7.0) * (0.75 + 0.25 * sin(t));
-
-        vec3 cell = d * 190.0;
-        vec3 id = floor(cell);
-        float h = fract(sin(dot(id, vec3(12.9, 78.2, 45.1))) * 43758.5);
-        float star = smoothstep(0.3, 0.0, length(fract(cell) - 0.5)) *
-          step(0.992, h) * (0.6 + 0.4 * sin(t * 2.0 + h * 80.0)) *
-          smoothstep(-0.02, 0.15, d.y);
-        color += vec3(0.9, 0.95, 1.0) * star * 1.6;
-
-        float milky = pow(max(0.0, 1.0 - abs(dot(d, normalize(vec3(0.6, 0.3, -0.7))) * 3.0)), 2.0);
-        color += vec3(0.05, 0.07, 0.1) * milky * 0.5;
-        gl_FragColor = vec4(color, 1.0);
-      }
-    `,
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-  });
-  material.toneMapped = false;
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(120, 32, 16), material);
-  sky.renderOrder = -1;
-  context.world.add(sky);
-  context.update.push((time) => {
-    material.uniforms.uTime.value = time;
-  });
-}
-
 function addLights(
   context: WorldContext,
   options: {
@@ -358,46 +299,6 @@ function addStars(context: WorldContext, count: number, color = '#eaf4ff'): void
   context.world.add(stars);
   context.update.push((time) => {
     (material as THREE.PointsMaterial).opacity = 0.72 + Math.sin(time * 0.8) * 0.16;
-  });
-}
-
-/** Falling snow for the polar night, with a slow sideways drift and a soft reset. */
-function addPolarSnowfall(context: WorldContext, count: number): void {
-  const positions = new Float32Array(count * 3);
-  const speeds = new Float32Array(count);
-  for (let index = 0; index < count; index += 1) {
-    positions[index * 3] = rand(-38, 38);
-    positions[index * 3 + 1] = rand(0, 34);
-    positions[index * 3 + 2] = rand(-46, 20);
-    speeds[index] = rand(1.4, 3.2);
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  const material = new THREE.PointsMaterial({
-    color: '#dff4ff',
-    size: 0.22,
-    map: context.glow,
-    transparent: true,
-    opacity: 0.7,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    fog: false,
-  });
-  const snow = new THREE.Points(geometry, material);
-  snow.frustumCulled = false;
-  context.world.add(snow);
-  context.update.push((time, delta) => {
-    for (let index = 0; index < count; index += 1) {
-      const offset = index * 3;
-      positions[offset + 1] -= delta * speeds[index];
-      positions[offset] += delta * (0.35 + Math.sin(time * 0.4 + index) * 0.18);
-      if (positions[offset + 1] < 0) {
-        positions[offset + 1] = 34;
-        positions[offset] = rand(-38, 38);
-      }
-      if (positions[offset] > 38) positions[offset] = -38;
-    }
-    geometry.attributes.position.needsUpdate = true;
   });
 }
 
@@ -500,177 +401,6 @@ function addMoon(context: WorldContext, position: [number, number, number], radi
   context.world.add(group);
   addGlow(context, '#ffe1a0', position, radius * 7, 0.42);
   return group;
-}
-
-/**
- * The reference Antarctica scene works because its aurora is not a ribbon: it
- * is three wide cylindrical curtains wrapped around the viewer. This keeps
- * that geometry and ray shader, with two improvements: a physically cleaner
- * spectral mix (green oxygen core, violet high fringe, faint red veil) and a
- * deterministic twelve-second brightness phrase that travels along each arc.
- */
-function addAurora(context: WorldContext): void {
-  const LOOP_SECONDS = 12;
-  const arcs = [
-    {
-      seed: 0,
-      width: 3.4,
-      radius: 34,
-      base: 2.6,
-      height: 13.6,
-      opacity: 1,
-      low: new THREE.Vector3(0.35, 1.0, 0.14),
-      high: new THREE.Vector3(0.72, 0.22, 1.0),
-      crest: 0,
-    },
-    {
-      seed: 0.9,
-      width: 2.4,
-      radius: 42,
-      base: 3.4,
-      height: 11.4,
-      opacity: 0.82,
-      low: new THREE.Vector3(0.30, 0.96, 0.16),
-      high: new THREE.Vector3(0.92, 0.24, 0.72),
-      crest: 0.3,
-    },
-    {
-      seed: -1,
-      width: 2.8,
-      radius: 50,
-      base: 4.2,
-      height: 9.8,
-      opacity: 0.62,
-      low: new THREE.Vector3(0.44, 1.0, 0.12),
-      high: new THREE.Vector3(0.56, 0.34, 1.0),
-      crest: 0.6,
-    },
-  ];
-
-  const vertexShader = `
-    uniform float uTime;
-    uniform float uLoop;
-    uniform float uSeed;
-    uniform float uWidth;
-    uniform float uRadius;
-    uniform float uBase;
-    uniform float uHeight;
-    varying vec2 vUv;
-
-    void main() {
-      vUv = uv;
-      float t = 6.2831853 * uTime / uLoop;
-      float a = (uv.x - 0.5) * uWidth + uSeed;
-      float radius =
-        uRadius +
-        uSeed * 1.3 +
-        sin(uv.x * 7.0 + t + uSeed * 3.0) * 2.2 +
-        sin(uv.x * 19.0 - t * 2.0) * 0.8;
-      float v = uv.y;
-      vec3 p = vec3(
-        sin(a) * radius,
-        uBase + v * uHeight + sin(uv.x * 11.0 + t + uSeed) * 1.25 * v,
-        -cos(a) * radius
-      );
-      p.x += sin(uv.x * 23.0 + t * 2.0) * 0.64 * v;
-      p.z += cos(uv.x * 17.0 - t) * 0.8 * v;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-    }
-  `;
-
-  const fragmentShader = `
-    precision highp float;
-    uniform float uTime;
-    uniform float uLoop;
-    uniform float uSeed;
-    uniform float uOpacity;
-    uniform float uCrest;
-    uniform vec3 uLow;
-    uniform vec3 uHigh;
-    varying vec2 vUv;
-
-    float cyclicDistance(float a, float b) {
-      float d = abs(a - b);
-      return min(d, 1.0 - d);
-    }
-
-    float crest(float u, float head, float width) {
-      float d = cyclicDistance(u, head) / width;
-      return exp(-d * d);
-    }
-
-    void main() {
-      float t = 6.2831853 * uTime / uLoop;
-      float phase = fract(uTime / uLoop);
-      float u = vUv.x;
-      float v = vUv.y;
-
-      // Dense field-aligned rays, with slower folds riding along the curtain.
-      float ray =
-        pow(0.5 + 0.5 * sin(u * 330.0 + sin(u * 31.0 + t + uSeed) * 5.0), 2.0) *
-        (0.6 + 0.4 * sin(u * 53.0 + t + uSeed * 0.5));
-      float band =
-        0.5 + 0.5 * sin(u * 9.0 - t + uSeed * 5.0) *
-        sin(u * 4.0 + t + uSeed);
-      float verticalFade =
-        smoothstep(0.0, 0.06, v) * pow(1.0 - v, 1.5) * (0.8 + 0.2 * sin(v * 7.0 + t));
-      float endFade = smoothstep(0.0, 0.06, u) * smoothstep(1.0, 0.94, u);
-
-      vec3 color = mix(uLow, uHigh, smoothstep(0.55, 0.95, v));
-      float redVeil = smoothstep(0.68, 0.96, v) * (1.0 - smoothstep(0.96, 1.0, v)) * 0.18;
-      color = mix(color, vec3(0.95, 0.25, 0.35), redVeil);
-
-      // Two soft crests pass through the curtain each twelve-second phrase.
-      float travel =
-        0.84 +
-        crest(u, fract(uCrest + phase), 0.075) * 0.22 +
-        crest(u, fract(uCrest + 0.5 - phase), 0.05) * 0.14;
-
-      float alpha = ray * band * verticalFade * endFade * travel * uOpacity * 1.5;
-      if (alpha < 0.004) discard;
-      gl_FragColor = vec4(color * 1.3, clamp(alpha, 0.0, 0.9));
-    }
-  `;
-
-  arcs.forEach((arc) => {
-    const geometry = new THREE.PlaneGeometry(
-      1,
-      1,
-      context.compact ? 180 : 260,
-      context.compact ? 14 : 18,
-    );
-
-    const material = new THREE.ShaderMaterial({
-      uniforms: {
-        uTime: { value: 0 },
-        uLoop: { value: LOOP_SECONDS },
-        uSeed: { value: arc.seed },
-        uWidth: { value: arc.width },
-        uRadius: { value: arc.radius },
-        uBase: { value: arc.base },
-        uHeight: { value: arc.height },
-        uOpacity: { value: arc.opacity },
-        uCrest: { value: arc.crest },
-        uLow: { value: arc.low },
-        uHigh: { value: arc.high },
-      },
-      vertexShader,
-      fragmentShader,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      fog: false,
-    });
-    material.toneMapped = false;
-
-    const curtain = new THREE.Mesh(geometry, material);
-    curtain.frustumCulled = false;
-    context.world.add(curtain);
-    context.update.push((time) => {
-      material.uniforms.uTime.value = time;
-    });
-  });
 }
 
 function addWater(
@@ -908,78 +638,6 @@ function coloredCanopy(radius: number, colorA: string, colorB: string): THREE.Me
   const canopy = new THREE.Mesh(geometry, material);
   canopy.scale.y = 0.42;
   return canopy;
-}
-
-function createPenguin(context: WorldContext): THREE.Group {
-  const group = new THREE.Group();
-  const dark = standard('#20344c', 0.86);
-  const white = standard('#f7fbff', 0.9);
-  const orange = standard('#e8a33d', 0.75);
-  const beakShade = standard('#bf7626', 0.8);
-  const ink = standard('#111e2c', 0.38);
-  const glint = standard('#ffffff', 0.2);
-
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.52, 20, 16), dark);
-  body.scale.set(0.88, 1.25, 0.78);
-  body.position.y = 0.66;
-  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.42, 18, 14), white);
-  belly.scale.set(0.76, 1.04, 0.42);
-  belly.position.set(0, 0.67, 0.35);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.33, 20, 16), dark);
-  head.position.y = 1.3;
-  const face = new THREE.Mesh(new THREE.SphereGeometry(0.25, 18, 14), white);
-  face.scale.set(0.8, 0.9, 0.35);
-  face.position.set(0, 1.28, 0.25);
-
-  // Small dark eyes set into the white face, with a single restrained catchlight.
-  [-1, 1].forEach((side) => {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.046, 12, 10), ink);
-    eye.scale.set(1, 1.12, 0.52);
-    eye.position.set(side * 0.145, 1.36, 0.315);
-    const spark = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 6), glint);
-    spark.position.set(side * 0.145 - 0.012, 1.373, 0.344);
-    group.add(eye, spark);
-  });
-
-  const upperBeak = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.34, 10), orange);
-  upperBeak.rotation.x = Math.PI / 2;
-  upperBeak.position.set(0, 1.24, 0.49);
-  const lowerBeak = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 8), beakShade);
-  lowerBeak.scale.set(0.82, 0.24, 1.15);
-  lowerBeak.position.set(0, 1.17, 0.47);
-
-  const leftFlipper = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), dark);
-  leftFlipper.scale.set(0.55, 1.9, 0.5);
-  leftFlipper.position.set(-0.47, 0.68, 0);
-  leftFlipper.rotation.z = 0.28;
-  const rightFlipper = leftFlipper.clone();
-  rightFlipper.position.x = 0.47;
-  rightFlipper.rotation.z = -0.28;
-  const leftFoot = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), orange);
-  leftFoot.scale.set(1.1, 0.35, 1.5);
-  leftFoot.position.set(-0.22, 0.06, 0.18);
-  const rightFoot = leftFoot.clone();
-  rightFoot.position.x = 0.22;
-
-  group.add(
-    body,
-    belly,
-    head,
-    face,
-    upperBeak,
-    lowerBeak,
-    leftFlipper,
-    rightFlipper,
-    leftFoot,
-    rightFoot,
-  );
-  group.traverse((child) => {
-    if (child instanceof THREE.Mesh && !context.compact) child.castShadow = true;
-  });
-  group.userData.flippers = [leftFlipper, rightFlipper];
-  group.userData.feet = [leftFoot, rightFoot];
-  context.world.add(group);
-  return group;
 }
 
 function createPalm(context: WorldContext): THREE.Group {
@@ -1241,97 +899,7 @@ function addGulls(context: WorldContext, count: number): void {
 }
 
 /** Layered snow ridges with darker rock at their base, like Antarctic nunataks. */
-function ridgeGeometry(
-  width: number,
-  height: number,
-  seed: number,
-  night: boolean,
-  compact: boolean,
-): THREE.BufferGeometry {
-  const segments = compact ? 40 : 72;
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const indices: number[] = [];
-  const snow = new THREE.Color(night ? '#dcecfa' : '#fbfdff');
-  const ice = new THREE.Color(night ? '#6689ab' : '#9fbdd6');
-  const rock = new THREE.Color(night ? '#1b3049' : '#53697c');
 
-  for (let index = 0; index <= segments; index += 1) {
-    const u = index / segments;
-    const x = -width / 2 + width * u;
-    const broad = Math.abs(Math.sin(u * Math.PI * 2.2 + seed));
-    const peaks = Math.abs(Math.sin(u * Math.PI * 6.4 + seed * 1.7));
-    const summits = Math.pow(Math.abs(Math.sin(u * Math.PI * 3.7 + seed * 0.8)), 8) * 0.28;
-    const detail = Math.sin(u * Math.PI * 17 + seed * 2.3) * 0.035;
-    const taper = 0.7 + Math.sin(Math.PI * u) * 0.3;
-    const topY = height * (0.2 + broad * 0.44 + peaks * 0.2 + summits + detail) * taper;
-    const baseY = -0.45;
-    const midY = baseY + (topY - baseY) * 0.46;
-    positions.push(x, topY, 0, x, midY, 0.1, x, baseY, 0.18);
-    colors.push(snow.r, snow.g, snow.b, ice.r, ice.g, ice.b, rock.r, rock.g, rock.b);
-  }
-
-  for (let index = 0; index < segments; index += 1) {
-    const a = index * 3;
-    const b = (index + 1) * 3;
-    indices.push(a, a + 1, b, a + 1, b + 1, b);
-    indices.push(a + 1, a + 2, b + 1, a + 2, b + 2, b + 1);
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-function addMountainRange(context: WorldContext, night: boolean): void {
-  [
-    { width: 180, height: 16, x: 0, z: -52, seed: 1.12, opacity: 0.92 },
-    { width: 160, height: 11.5, x: 0, z: -41, seed: 3.74, opacity: 0.96 },
-    { width: 140, height: 6.8, x: 0, z: -31, seed: 5.38, opacity: 1 },
-    // A clearer massif behind the colony reads as a real background mountain.
-    { width: 54, height: 13.5, x: -9, z: -38, seed: 2.24, opacity: 1 },
-    { width: 40, height: 9.2, x: 22, z: -43, seed: 4.91, opacity: 0.98 },
-  ].forEach((layer) => {
-    const ridge = new THREE.Mesh(
-      ridgeGeometry(layer.width, layer.height, layer.seed, night, context.compact),
-      new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.98,
-        side: THREE.DoubleSide,
-        transparent: layer.opacity < 1,
-        opacity: layer.opacity,
-      }),
-    );
-    ridge.position.set(layer.x, 0, layer.z);
-    context.world.add(ridge);
-  });
-
-  // Nunataks: exposed rock pushing through the ice near the mountain front.
-  [
-    [-18, -33.5, 1.05, 2.2],
-    [-7.5, -36, 0.78, 1.4],
-    [11.5, -34.2, 1, 3.1],
-    [21, -37, 0.82, 4.4],
-  ].forEach(([x, z, scale, seed]) => {
-    const rock = new THREE.Mesh(
-      organicGeometry(
-        0.8,
-        1,
-        seed,
-        night ? '#243a53' : '#5b6d7d',
-        night ? '#4c6985' : '#93a4b2',
-        0.26,
-      ),
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }),
-    );
-    rock.position.set(x, 0.32, z);
-    rock.scale.set(scale * 1.35, scale * 1.55, scale);
-    context.world.add(rock);
-  });
-}
 
 /** Deterministic value noise used for the polar night terrain, like the reference. */
 function polarHash(x: number, z: number): number {
@@ -1382,484 +950,6 @@ function polarGroundHeight(x: number, z: number, night: boolean): number {
   const basinDistance = Math.hypot((x - 2) / 23, (z - 16) / 7);
   const basin = 1 - THREE.MathUtils.smoothstep(basinDistance, 0.72, 1.12);
   return flow + scour + broad * 0.28 + Math.pow(ridge, 3) * 0.5 - 0.1 - basin * 0.55;
-}
-
-/** Wind-scoured fast ice with flow lines, crevasses, and blue-ice patches. */
-function addIceShelf(context: WorldContext, night: boolean): void {
-  const geometry = new THREE.PlaneGeometry(
-    80,
-    58,
-    context.compact ? 40 : 64,
-    context.compact ? 24 : 40,
-  );
-  geometry.rotateX(-Math.PI / 2);
-  const position = geometry.attributes.position as THREE.BufferAttribute;
-  const fresh = new THREE.Color(night ? '#d7e9f8' : '#ffffff');
-  const blue = new THREE.Color(night ? '#608fb6' : '#b8d7e9');
-  const colors: number[] = [];
-
-  for (let index = 0; index < position.count; index += 1) {
-    const x = position.getX(index);
-    const z = position.getZ(index);
-    const broad = polarFbm(x * 0.035 + 7, z * 0.035 + 3);
-    const y = polarGroundHeight(x, z, night);
-    position.setY(index, y);
-    const shade = THREE.MathUtils.clamp(
-      night
-        ? 0.24 + y * 1.15 + broad * 0.34 + Math.sin(x * 0.34 - z * 0.18) * 0.08
-        : 0.55 + y * 5 + Math.sin(x * 0.34 - z * 0.18) * 0.12,
-      0,
-      1,
-    );
-    const color = blue.clone().lerp(fresh, shade);
-    colors.push(color.r, color.g, color.b);
-  }
-
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  position.needsUpdate = true;
-  geometry.computeVertexNormals();
-
-  const ground = new THREE.Mesh(
-    geometry,
-    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.02 }),
-  );
-  ground.position.z = -2;
-  ground.receiveShadow = !context.compact;
-  context.world.add(ground);
-
-  const flowMaterial = new THREE.MeshBasicMaterial({
-    color: night ? '#4d7da6' : '#9dc3dc',
-    transparent: true,
-    opacity: night ? 0.26 : 0.22,
-    depthWrite: false,
-  });
-  for (let index = 0; index < 9; index += 1) {
-    const x = -18 + index * 4.4;
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(x + 1.4, 0.02, 15),
-      new THREE.Vector3(x + 0.4, 0.02, 5),
-      new THREE.Vector3(x - 0.6, 0.02, -6),
-      new THREE.Vector3(x - 1.7, 0.02, -16),
-      new THREE.Vector3(x - 2.4, 0.02, -26),
-    ]);
-    context.world.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 30, 0.012, 4, false), flowMaterial));
-  }
-
-  const crevasseMaterial = new THREE.MeshBasicMaterial({
-    color: night ? '#1e4266' : '#668eaf',
-    transparent: true,
-    opacity: night ? 0.58 : 0.44,
-    depthWrite: false,
-  });
-  [
-    [-13, -17, 2.9],
-    [-4.5, -21, 3.4],
-    [4.5, -15, 2.7],
-    [13, -20, 3.1],
-    [-9, -6, 2.2],
-    [8, -7, 2.5],
-  ].forEach(([x, z, length], index) => {
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(x - length / 2, 0.035, z - 0.3),
-      new THREE.Vector3(x - length * 0.15, 0.035, z + 0.18),
-      new THREE.Vector3(x + length * 0.2, 0.035, z - 0.12),
-      new THREE.Vector3(x + length / 2, 0.035, z + 0.34),
-    ]);
-    context.world.add(
-      new THREE.Mesh(new THREE.TubeGeometry(curve, 18, 0.018, 4, false), crevasseMaterial),
-    );
-    if (index % 2 === 0) {
-      const branch = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(x - length * 0.05, 0.035, z + 0.15),
-        new THREE.Vector3(x + length * 0.08, 0.035, z + 0.85),
-        new THREE.Vector3(x + length * 0.24, 0.035, z + 1.25),
-      ]);
-      context.world.add(
-        new THREE.Mesh(new THREE.TubeGeometry(branch, 12, 0.012, 4, false), crevasseMaterial),
-      );
-    }
-  });
-
-  const patchMaterial = new THREE.MeshBasicMaterial({
-    color: night ? '#7ba8ce' : '#a9cee5',
-    transparent: true,
-    opacity: night ? 0.24 : 0.3,
-    depthWrite: false,
-  });
-  [
-    [-12.5, 3.5, 3.2, 1.1, 0.2],
-    [-2, -9, 2.6, 0.9, -0.35],
-    [9.5, 1.5, 3.6, 1.3, 0.15],
-    [15.5, -12, 2.4, 0.8, -0.2],
-    [-17, -5, 2.2, 0.7, 0.4],
-  ].forEach(([x, z, width, depth, angle]) => {
-    const patchGeometry = new THREE.CircleGeometry(1, 36);
-    patchGeometry.rotateX(-Math.PI / 2);
-    const patch = new THREE.Mesh(patchGeometry, patchMaterial);
-    patch.position.set(x, 0.018, z);
-    patch.scale.set(width, 1, depth);
-    patch.rotation.y = angle;
-    context.world.add(patch);
-  });
-}
-
-function shelfFrontGeometry(width: number, night: boolean, compact: boolean): THREE.BufferGeometry {
-  const segments = compact ? 30 : 52;
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const indices: number[] = [];
-  const top = new THREE.Color(night ? '#d3e5f5' : '#ffffff');
-  const face = new THREE.Color(night ? '#6d99bf' : '#b7d5e8');
-  const deep = new THREE.Color(night ? '#2f587b' : '#7ea8c6');
-
-  for (let index = 0; index <= segments; index += 1) {
-    const u = index / segments;
-    const x = -width / 2 + width * u;
-    const crest =
-      0.48 + Math.sin(u * Math.PI * 6.1 + 1.7) * 0.09 + Math.sin(u * Math.PI * 13 + 0.6) * 0.025;
-    const mid = 0.06 + Math.sin(u * Math.PI * 8.3 + 2.1) * 0.035;
-    positions.push(x, crest, 0, x, mid, 0.12, x, -0.32, 0.2);
-    colors.push(top.r, top.g, top.b, face.r, face.g, face.b, deep.r, deep.g, deep.b);
-  }
-
-  for (let index = 0; index < segments; index += 1) {
-    const a = index * 3;
-    const b = (index + 1) * 3;
-    indices.push(a, a + 1, b, a + 1, b + 1, b);
-    indices.push(a + 1, a + 2, b + 1, a + 2, b + 2, b + 1);
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-function addShelfFront(context: WorldContext, night: boolean): void {
-  const front = new THREE.Mesh(
-    shelfFrontGeometry(78, night, context.compact),
-    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, side: THREE.DoubleSide }),
-  );
-  front.position.z = -25;
-  front.receiveShadow = !context.compact;
-  context.world.add(front);
-
-  const crackMaterial = new THREE.MeshBasicMaterial({
-    color: night ? '#1b3f61' : '#5d87a8',
-    transparent: true,
-    opacity: night ? 0.5 : 0.38,
-    depthWrite: false,
-  });
-  [-24, -14, -5, 6, 16, 25].forEach((x, index) => {
-    const drift = index % 2 ? 0.12 : -0.12;
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(x, 0.42, -24.78),
-      new THREE.Vector3(x + drift, 0.23, -24.76),
-      new THREE.Vector3(x + drift * 1.5, 0.03, -24.73),
-    ]);
-    context.world.add(
-      new THREE.Mesh(new THREE.TubeGeometry(curve, 10, 0.012, 4, false), crackMaterial),
-    );
-  });
-}
-
-function addAntarcticBackdrop(context: WorldContext, night: boolean): void {
-  addMountainRange(context, night);
-  addIceShelf(context, night);
-  addShelfFront(context, night);
-}
-
-/** One shared direction, separate wide lanes, and a seamless off-screen wrap. */
-function addPenguinWalkers(context: WorldContext, night: boolean, scaleFactor = 1): void {
-  const baseLanes = [
-    { z: -12.5, scale: 0.5, offset: 0 },
-    { z: -7.8, scale: 0.62, offset: 10 },
-    { z: -3.4, scale: 0.74, offset: 20 },
-    { z: -15, scale: 0.46, offset: 30 },
-    { z: 2.6, scale: 1.02, offset: 40 },
-    { z: -10.2, scale: 0.58, offset: 50 },
-    { z: -5.2, scale: 0.8, offset: 60 },
-    { z: -18.4, scale: 0.42, offset: 70 },
-    { z: 6.2, scale: 0.88, offset: 80 },
-    { z: -0.8, scale: 0.67, offset: 90 },
-    { z: -21.2, scale: 0.38, offset: 100 },
-    { z: 4.4, scale: 0.76, offset: 110 },
-  ];
-  // A few more walkers fill the line without bunching it together.
-  const extraLanes = [
-    { z: -20.6, scale: 0.45, offset: 101 },
-    { z: -16.4, scale: 0.54, offset: 107 },
-    { z: -11.6, scale: 0.68, offset: 112 },
-    { z: -7.2, scale: 0.8, offset: 117 },
-    { z: -13.2, scale: 0.6, offset: 122 },
-  ];
-  const lanes = [
-    ...baseLanes.slice(0, context.compact ? 7 : 12),
-    ...extraLanes,
-  ];
-  const startX = -38;
-  const span = 76;
-  const speed = 0.55;
-
-  const walkers = lanes.map((lane, index) => {
-    const penguin = createPenguin(context);
-    penguin.scale.setScalar(lane.scale * scaleFactor);
-    penguin.rotation.y = Math.PI / 2;
-    penguin.position.set(startX + lane.offset, 0, lane.z);
-    return { penguin, lane, index };
-  });
-
-  context.update.push((time) => {
-    walkers.forEach(({ penguin, lane, index }) => {
-      const travelled = (time * speed + lane.offset) % span;
-      const step = time * 3.1 + index * 0.55;
-      penguin.position.x = startX + travelled;
-      penguin.position.y = polarGroundHeight(penguin.position.x, penguin.position.z, night) +
-        Math.abs(Math.sin(step)) * 0.035;
-      penguin.rotation.y = Math.PI / 2 + Math.sin(time * 0.45 + index) * 0.025;
-      penguin.rotation.z = Math.sin(step) * 0.035;
-
-      const flippers = penguin.userData.flippers as THREE.Mesh[] | undefined;
-      flippers?.forEach((flipper, flipperIndex) => {
-        const base = flipperIndex === 0 ? 0.28 : -0.28;
-        flipper.rotation.z = base + Math.sin(step) * (flipperIndex === 0 ? 0.1 : -0.1);
-      });
-      const feet = penguin.userData.feet as THREE.Mesh[] | undefined;
-      feet?.forEach((foot, footIndex) => {
-        foot.position.z = 0.18 + Math.sin(step + footIndex * Math.PI) * 0.07;
-      });
-    });
-  });
-}
-
-/**
- * A petrel wing section: broad at the shoulder, narrowing to a rounded tip,
- * swept slightly back, and softly cambered so it does not read as a rectangle.
- */
-function petrelWingGeometry(length: number, rootChord: number, sweep: number): THREE.BufferGeometry {
-  const segments = 12;
-  const positions: number[] = [];
-  const indices: number[] = [];
-  for (let index = 0; index <= segments; index += 1) {
-    const t = index / segments;
-    const taper = Math.pow(1 - t, 0.62);
-    const chord = Math.max(0.035, rootChord * taper);
-    const x = length * t;
-    const camber = Math.sin(t * Math.PI) * 0.04;
-    const trailing = -sweep * t * t;
-    positions.push(
-      x, camber, trailing - chord * 0.4,
-      x, camber, trailing + chord * 0.6,
-    );
-    if (index < segments) {
-      const a = index * 2;
-      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-/**
- * Inner wing and outer hand/wrist as separate pivots. The wrist lags the
- * shoulder slightly, which is what makes a gull or petrel read as folding
- * through the air instead of flapping like a flat board.
- */
-function createPetrelWing(material: THREE.Material): {
-  group: THREE.Group;
-  shoulder: THREE.Group;
-  wrist: THREE.Group;
-} {
-  const group = new THREE.Group();
-  const shoulder = new THREE.Group();
-
-  const inner = new THREE.Mesh(petrelWingGeometry(1.05, 0.72, 0.06), material);
-  shoulder.add(inner);
-
-  const wrist = new THREE.Group();
-  wrist.position.x = 1.02;
-  const outer = new THREE.Mesh(petrelWingGeometry(0.78, 0.4, 0.24), material);
-  outer.position.z = 0.06;
-  wrist.add(outer);
-  shoulder.add(wrist);
-
-  group.add(shoulder);
-  return { group, shoulder, wrist };
-}
-
-/** Snow petrels circling above the colony, with individually flapping wings. */
-function addAntarcticPetrels(context: WorldContext, night: boolean): void {
-  const ink = standard('#05080d', 0.3);
-  const white = standard('#f4f4f4', 0.5);
-  const wingMaterial = new THREE.MeshStandardMaterial({
-    color: '#f4f7fb',
-    roughness: 0.9,
-    side: THREE.DoubleSide,
-  });
-  const placement = night
-    ? { radius: 14, step: 3, centerX: -6, centerZ: 6, height: 11, rise: 1.5, bob: 1.2 }
-    : { radius: 7.5, step: 1.4, centerX: 0, centerZ: -12, height: 4.8, rise: 0.45, bob: 0.55 };
-  const birds = Array.from({ length: context.compact ? 3 : 5 }, (_, index) => {
-    const bird = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), white);
-    body.scale.set(0.22, 0.2, 0.6);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), white);
-    head.scale.setScalar(0.15);
-    head.position.set(0, 0.05, 0.6);
-    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.28, 8), ink);
-    beak.rotation.x = Math.PI / 2;
-    beak.position.set(0, 0.03, 0.82);
-    const right = createPetrelWing(wingMaterial);
-    const left = createPetrelWing(wingMaterial);
-    // Mirror across the body only on X. Rotating by PI would also flip Z,
-    // making the left wing's leading edge face backwards.
-    left.group.scale.x = -1;
-    bird.add(body, head, beak, right.group, left.group);
-    context.world.add(bird);
-    return { bird, left, right, index };
-  });
-
-  context.update.push((time) => {
-    birds.forEach(({ bird, left, right, index }) => {
-      const angle = time * (0.22 + index * 0.02) + index * 1.3;
-      const radius = placement.radius + index * placement.step;
-      bird.position.set(
-        placement.centerX + Math.cos(angle) * radius,
-        placement.height + index * placement.rise + Math.sin(time * 0.7 + index) * placement.bob,
-        placement.centerZ + Math.sin(angle) * radius,
-      );
-      bird.rotation.y = Math.atan2(-Math.sin(angle), Math.cos(angle));
-
-      // Mirroring on X keeps both wings' leading edges pointing forward, so
-      // the same local rotation.z sign raises both shoulders together. A small
-      // delayed wrist bend softens the silhouette at each end of the stroke.
-      const stroke = time * 5.6 + index * 0.85;
-      const shoulderAngle = Math.sin(stroke) * 0.34 - 0.06;
-      const wristAngle = Math.sin(stroke - 0.7) * 0.26 - 0.12;
-      [left, right].forEach((wing) => {
-        wing.shoulder.rotation.z = shoulderAngle;
-        wing.wrist.rotation.z = wristAngle;
-      });
-    });
-  });
-}
-
-/** Seal, orca, and rounded icebergs shared by the polar day and night worlds. */
-function addAntarcticWildlife(context: WorldContext, night: boolean): void {
-  const fur = standard(night ? '#6b6661' : '#7d776f', 0.92);
-  const paleFur = standard(night ? '#a39d94' : '#b9b2a8', 0.92);
-  const ink = standard('#05080d', 0.3);
-  const black = standard(night ? '#0b0d12' : '#101821', 0.42);
-  const white = standard(night ? '#f4f4f4' : '#f7f7f2', 0.5);
-  // Daylight framing is a slow orbit, so the large animals are kept nearer
-  // their real scale relative to the penguin colony.
-  const sealScale = night ? 1 : 0.78;
-  const orcaScale = night ? 1 : 0.7;
-
-  // Weddell seal resting on the near ice, breathing slowly.
-  const seal = new THREE.Group();
-  const sealBody = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 14), fur);
-  sealBody.scale.set(2.3, 0.8, 0.85);
-  sealBody.position.y = 0.8;
-  const sealBelly = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), paleFur);
-  sealBelly.scale.set(2.0, 0.5, 0.7);
-  sealBelly.position.set(0, 0.57, 0.1);
-  const sealHead = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), fur);
-  sealHead.scale.set(0.7, 0.55, 0.55);
-  sealHead.position.set(2.2, 1.0, 0);
-  const sealSnout = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), paleFur);
-  sealSnout.scale.set(0.3, 0.25, 0.3);
-  sealSnout.position.set(2.8, 0.9, 0);
-  seal.add(sealBody, sealBelly, sealHead, sealSnout);
-  [-0.3, 0.3].forEach((z) => {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), ink);
-    eye.position.set(2.55, 1.25, z);
-    seal.add(eye);
-  });
-  [-0.45, 0.45].forEach((z, index) => {
-    const flipper = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), fur);
-    flipper.scale.set(0.75, 0.12, 0.28);
-    flipper.position.set(-1.8, 0.45, z);
-    flipper.rotation.y = index === 0 ? 0.4 : -0.4;
-    seal.add(flipper);
-  });
-  const sealX = night ? -8 : -3;
-  const sealZ = night ? 8 : -7.5;
-  seal.position.set(sealX, polarGroundHeight(sealX, sealZ, night) + 0.02, sealZ);
-  seal.rotation.y = 0.6;
-  seal.scale.setScalar(sealScale);
-  context.world.add(seal);
-
-  // A distant orca breaks the meltwater edge.
-  const orca = new THREE.Group();
-  const orcaBody = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 14), black);
-  orcaBody.scale.set(3.4, 0.95, 0.95);
-  const orcaBelly = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), white);
-  orcaBelly.scale.set(1.6, 0.6, 0.8);
-  orcaBelly.position.set(0.4, -0.35, 0);
-  const dorsal = new THREE.Mesh(new THREE.ConeGeometry(0.5, 2, 12), black);
-  dorsal.position.set(0.3, 1.3, 0);
-  dorsal.rotation.z = 0.3;
-  const tail = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), black);
-  tail.scale.set(0.5, 0.1, 1.2);
-  tail.position.x = -3.4;
-  orca.add(orcaBody, orcaBelly, dorsal, tail);
-  orca.scale.setScalar(orcaScale);
-  context.world.add(orca);
-
-  // Rounded, faceted icebergs instead of flat tabular slabs.
-  const bergs = [
-    { x: -12, z: -20, s: 1.6, seed: 1.2 },
-    { x: 14, z: -22, s: 2.2, seed: 2.8 },
-    { x: -18, z: -28, s: 1.9, seed: 4.4 },
-    { x: 8, z: -28, s: 1.4, seed: 6.1 },
-  ].map((config) => {
-    const berg = new THREE.Mesh(
-      organicGeometry(
-        1,
-        1,
-        config.seed,
-        night ? '#5f8db2' : '#7fa9c8',
-        night ? '#d9f2ff' : '#f2fbff',
-        0.22,
-      ),
-      new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.7,
-        metalness: 0.04,
-        flatShading: true,
-      }),
-    );
-    berg.scale.set(config.s, config.s * 0.82, config.s);
-    berg.position.set(config.x, config.s * 0.32, config.z);
-    context.world.add(berg);
-    return { berg, baseY: config.s * 0.32, seed: config.seed };
-  });
-
-  const waterZ = night ? 11 : -22;
-  const centerX = night ? 2 : 0;
-  const swimX = night ? 8 : 6;
-  const swimZ = night ? 3.2 : 2.4;
-  context.update.push((time) => {
-    seal.scale.y = sealScale * (1 + Math.sin(time * 1.6) * 0.03);
-    const swim = time * 0.18;
-    orca.position.set(
-      centerX + Math.cos(swim) * swimX,
-      -0.45 + Math.sin(time * 0.8) * 0.18,
-      waterZ + Math.sin(swim) * swimZ,
-    );
-    orca.rotation.y = Math.atan2(-Math.cos(swim) * swimZ, -Math.sin(swim) * swimX);
-    orca.rotation.z = Math.cos(time * 0.8) * 0.1;
-    bergs.forEach(({ berg, baseY, seed }) => {
-      berg.position.y = baseY + Math.sin(time * 0.6 + seed) * 0.12;
-      berg.rotation.y = Math.sin(time * 0.12 + seed) * 0.18;
-    });
-  });
 }
 
 const DAY_LIGHT_POSITION: [number, number, number] = [-34, 9, 8];
@@ -2007,6 +1097,7 @@ function addAntarcticDayMountains(context: WorldContext): void {
     context.world.add(cap);
   });
 }
+
 
 /** A wide, wind-carved ice surface with sastrugi, crevasses, and blue ice. */
 function addAntarcticDayTerrain(context: WorldContext): void {
@@ -2783,29 +1874,652 @@ function buildAntarcticDay(context: WorldContext, camera: THREE.PerspectiveCamer
   addAntarcticDayOrbit(context, camera);
 }
 
+/* -------------------------------------------------------------------------
+   Winter night: a port of the "Antarctica under the aurora" study. The sky,
+   aurora, and bay reflection share one ray shader, the ice sheet is the same
+   420-unit height field, and the camera keeps orbiting without any written
+   controls, captions, or labels. Aurora intensity is fixed at 38%, and motion
+   still pauses for reduced-motion users through SeasonalBackdrop.
+   ------------------------------------------------------------------------- */
+
+const AURORA_NIGHT_INTENSITY = 0.38;
+const AURORA_NIGHT_START = {
+  target: new THREE.Vector3(0, 14, -5),
+  theta: 0.25,
+  phi: 1.42,
+  radius: 105,
+};
+
+const AURORA_NIGHT_SKY_GLSL = `
+uniform float t,ai;
+float hsh(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float nz(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hsh(i),hsh(i+vec2(1.,0.)),f.x),mix(hsh(i+vec2(0.,1.)),hsh(i+vec2(1.,1.)),f.x),f.y);}
+float fb(vec2 p){return .5*nz(p)+.25*nz(p*2.03+7.)+.125*nz(p*4.1+3.);}
+vec3 aurora(vec3 d){float a=atan(d.x+1e-5,-d.z),e=d.y,w=.35+.65*smoothstep(-.3,1.,cos(a));vec3 c=vec3(0.);
+ for(int k=0;k<3;k++){float fk=float(k);
+  float base=.05+fk*.15+.07*sin(a*2.+fk*2.3+t*.05)+.06*(fb(vec2(a*1.5+fk*5.,t*.03))-.5);
+  float v=(e-base)/(.24+.05*fk);
+  float ray=.5+.5*nz(vec2(a*70.+fk*13.,t*.25+fk)),ray2=.65+.35*nz(vec2(a*23.-fk*7.,t*.4));
+  float body=smoothstep(0.,.05,v)*exp(-v*2.8),edge=smoothstep(0.,.02,v)*(1.-smoothstep(.02,.1,v));
+  float pa=smoothstep(.3,.7,fb(vec2(a*1.3+fk*3.1,t*.03+fk)));
+  vec3 col=mix(vec3(.15,1.,.5),vec3(.55,.25,1.),smoothstep(.15,.9,v));
+  col=mix(col,vec3(1.,.3,.5),smoothstep(.75,1.,v)*.5);
+  c+=(col*body*ray*ray2+vec3(.5,1.,.7)*edge*ray*.35)*pa*w*(1.-fk*.2);}
+ return c*ai*smoothstep(0.,.06,e)*1.5*(1.+.15*sin(t*.5));}
+vec3 skyCol(vec3 d){float y=max(d.y,0.);vec3 c=mix(vec3(.02,.05,.09),vec3(.003,.006,.02),pow(y,.5))+vec3(0.,.08,.06)*exp(-abs(d.y)*8.);
+ for(int i=0;i<2;i++){float s=170.-float(i)*90.;vec3 p=d*s,id=floor(p);float hh=fract(sin(dot(id,vec3(12.9898,78.233,45.164)))*43758.5453);
+  float b=step(.986+.009*float(i),hh)*smoothstep(.35,0.,length(fract(p)-.5));
+  c+=mix(vec3(.7,.8,1.),vec3(1.,.85,.65),fract(hh*97.))*b*(.55+.45*sin(t*3.+hh*600.))*(1.1+float(i))*smoothstep(-.02,.1,d.y);}
+ vec3 nn=normalize(vec3(.2,.9,.4)),t1=normalize(cross(nn,vec3(0.,1.,0.))),t2=cross(nn,t1);float bb=dot(d,nn),a=atan(dot(d,t2),dot(d,t1));
+ float mw=exp(-bb*bb*14.)*(.35+.9*fb(vec2(a*4.,bb*14.)))*(1.-.6*smoothstep(.55,.8,fb(vec2(a*7.+3.,bb*30.))));
+ c+=mix(vec3(.55,.62,.9),vec3(.95,.8,.6),fb(vec2(a*3.,bb*8.)))*mw*.45*smoothstep(-.05,.15,d.y);
+ return c+aurora(d);}
+`;
+
+function auroraNightHash(x: number, z: number): number {
+  const value = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
+  return value - Math.floor(value);
+}
+
+function auroraNightNoise(x: number, z: number): number {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uz = fz * fz * (3 - 2 * fz);
+  return (
+    auroraNightHash(ix, iz) * (1 - ux) * (1 - uz) +
+    auroraNightHash(ix + 1, iz) * ux * (1 - uz) +
+    auroraNightHash(ix, iz + 1) * (1 - ux) * uz +
+    auroraNightHash(ix + 1, iz + 1) * ux * uz
+  );
+}
+
+function auroraNightFbm(x: number, z: number): number {
+  let sum = 0;
+  let amplitude = 0.5;
+  for (let index = 0; index < 5; index += 1) {
+    sum += amplitude * auroraNightNoise(x, z);
+    x = x * 2.03 + 11;
+    z = z * 2.03 + 7;
+    amplitude *= 0.5;
+  }
+  return sum;
+}
+
+function auroraNightSmooth(start: number, end: number, value: number): number {
+  const clamped = Math.min(1, Math.max(0, (value - start) / (end - start)));
+  return clamped * clamped * (3 - 2 * clamped);
+}
+
+/** The reference ice sheet: open bay, broad shelf, and a ring of tall pressure ridges. */
+function auroraNightHeight(x: number, z: number): number {
+  const radius = Math.hypot(x * 0.9, z + 5);
+  const rise = auroraNightSmooth(45, 125, radius);
+  const noise = auroraNightFbm(x * 0.03 + 7, z * 0.03 + 3);
+  const ridge = 1 - Math.abs(2 * auroraNightFbm(x * 0.018 + 30, z * 0.018 + 9) - 1);
+  const height =
+    1.2 +
+    noise * 3 +
+    rise * (8 + ridge ** 3 * 62) +
+    (auroraNightFbm(x * 0.2, z * 0.2) - 0.5) * 0.6;
+  const bay = auroraNightSmooth(0.7, 1.15, Math.hypot((x - 2) / 30, (z - 30) / 20));
+  return height * bay - 3 * (1 - bay);
+}
+
+function auroraNightBumpTexture(context: WorldContext): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const brush = canvas.getContext('2d');
+  if (brush) {
+    const random = seededRandom(92142);
+    brush.fillStyle = '#808080';
+    brush.fillRect(0, 0, 256, 256);
+    for (let index = 0; index < 160; index += 1) {
+      const x = random() * 256;
+      const y = random() * 256;
+      const length = 30 + random() * 90;
+      brush.strokeStyle = index % 2 ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.2)';
+      brush.lineWidth = 1 + random() * 3;
+      brush.beginPath();
+      brush.moveTo(x, y);
+      brush.quadraticCurveTo(x + length / 2, y + random() * 6 - 3, x + length, y);
+      brush.stroke();
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(50, 50);
+  context.textures.push(texture);
+  return texture;
+}
+
+function auroraNightSkyAndWater(context: WorldContext, timeUniform: { value: number }): void {
+  const uniforms = { t: timeUniform, ai: { value: AURORA_NIGHT_INTENSITY } };
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(1500, 32, 16),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms,
+      vertexShader:
+        'varying vec3 v;void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+      fragmentShader: `precision highp float;varying vec3 v;${AURORA_NIGHT_SKY_GLSL}
+void main(){gl_FragColor=vec4(skyCol(normalize(v)),1.);}`,
+    }),
+  );
+  (sky.material as THREE.ShaderMaterial).toneMapped = false;
+  sky.renderOrder = -1;
+  context.world.add(sky);
+
+  const bay = new THREE.Mesh(
+    new THREE.PlaneGeometry(110, 70).rotateX(-Math.PI / 2),
+    new THREE.ShaderMaterial({
+      fog: false,
+      uniforms,
+      vertexShader:
+        'varying vec3 wp;void main(){wp=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);}',
+      fragmentShader: `precision highp float;varying vec3 wp;${AURORA_NIGHT_SKY_GLSL}
+void main(){vec3 V=normalize(cameraPosition-wp);vec2 q=wp.xz*.6+vec2(t*.08,t*.05);float e=.1,d0=fb(q);
+ vec3 N=normalize(vec3((d0-fb(q+vec2(e,0.)))*.5,1.,(d0-fb(q+vec2(0.,e)))*.5));
+ float fr=.25+.75*pow(1.-max(dot(N,V),0.),3.);vec3 R=reflect(-V,N);R.y=abs(R.y);
+ gl_FragColor=vec4(mix(vec3(0.,.02,.035),skyCol(R),fr),1.);}`,
+    }),
+  );
+  (bay.material as THREE.ShaderMaterial).toneMapped = false;
+  bay.position.set(2, 0, 30);
+  context.world.add(bay);
+}
+
+function auroraNightTerrain(context: WorldContext): void {
+  const segments = context.compact ? 120 : 200;
+  const geometry = new THREE.PlaneGeometry(420, 420, segments, segments);
+  geometry.rotateX(-Math.PI / 2);
+  const position = geometry.attributes.position as THREE.BufferAttribute;
+  for (let index = 0; index < position.count; index += 1) {
+    position.setY(index, auroraNightHeight(position.getX(index), position.getZ(index)));
+  }
+  geometry.computeVertexNormals();
+  const normal = geometry.attributes.normal as THREE.BufferAttribute;
+  const colors = new Float32Array(position.count * 3);
+  for (let index = 0; index < position.count; index += 1) {
+    const x = position.getX(index);
+    const z = position.getZ(index);
+    const y = position.getY(index);
+    const brightness = Math.min(1, y / 40);
+    const shade = Math.min(
+      1,
+      Math.max(
+        0,
+        (0.82 - normal.getY(index)) * 4 + (auroraNightFbm(x * 0.1, z * 0.1) - 0.5) * 0.8,
+      ),
+    );
+    const base = y < 0 ? [0.05, 0.12, 0.2] : [0.8 + 0.15 * brightness, 0.88 + 0.1 * brightness, 1];
+    colors[index * 3] = base[0] * (1 - shade) + 0.2 * shade;
+    colors[index * 3 + 1] = base[1] * (1 - shade) + 0.22 * shade;
+    colors[index * 3 + 2] = base[2] * (1 - shade) + 0.27 * shade;
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  context.world.add(
+    new THREE.Mesh(
+      geometry,
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.8,
+        bumpMap: auroraNightBumpTexture(context),
+        bumpScale: 0.5,
+      }),
+    ),
+  );
+}
+
+function auroraNightLights(context: WorldContext): void {
+  const hemisphere = new THREE.HemisphereLight(0x2a4f80, 0x0a1220, 0.55);
+  const star = new THREE.DirectionalLight(0x9bb8ff, 0.4);
+  const auroraLight = new THREE.DirectionalLight(0x4cffa8, 0.9);
+  star.position.set(-40, 60, 50);
+  auroraLight.position.set(0, 50, -100);
+  context.world.add(hemisphere, star, auroraLight);
+  context.update.push((time) => {
+    hemisphere.intensity = 0.3 + 0.25 * AURORA_NIGHT_INTENSITY;
+    auroraLight.color.setHSL(
+      0.4 + 0.07 * Math.sin(time * 0.2),
+      0.9,
+      0.55,
+      THREE.LinearSRGBColorSpace,
+    );
+    auroraLight.intensity =
+      0.12 + (0.7 + 0.25 * Math.sin(time * 0.6)) * AURORA_NIGHT_INTENSITY;
+  });
+}
+
+function auroraNightPart(
+  group: THREE.Group,
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material,
+  scale: [number, number, number],
+  position: [number, number, number],
+  rotation?: [number, number, number],
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.scale.set(...scale);
+  mesh.position.set(...position);
+  if (rotation) mesh.rotation.set(...rotation);
+  group.add(mesh);
+  return mesh;
+}
+
+interface AuroraPenguin {
+  group: THREE.Group;
+  feet: [THREE.Group, THREE.Group];
+  phase: number;
+  walk: boolean;
+  heading: number;
+}
+
+function auroraNightPenguin(
+  context: WorldContext,
+  geometries: { sphere: THREE.SphereGeometry; cone: THREE.ConeGeometry; box: THREE.BoxGeometry },
+  chick: boolean,
+  random: () => number,
+): AuroraPenguin {
+  const group = new THREE.Group();
+  const body = standard(chick ? '#6f757c' : '#12161d', chick ? 1 : 0.6);
+  const white = standard(chick ? '#cfd3d6' : '#f2f3ee', chick ? 1 : 0.85);
+  const yellow = standard('#f5b22e', 0.5);
+  const orange = standard('#ea6a1c', 0.5);
+  const eye = new THREE.MeshBasicMaterial({ color: '#000000' });
+  auroraNightPart(group, geometries.sphere, body, [0.55, 1, 0.46], [0, 1, 0]);
+  auroraNightPart(group, geometries.sphere, white, [0.46, 0.86, 0.4], [0, 0.98, 0.1]);
+  auroraNightPart(group, geometries.sphere, body, [0.3, 0.33, 0.3], [0, 2.08, 0.04]);
+  if (!chick) {
+    auroraNightPart(group, geometries.sphere, yellow, [0.2, 0.17, 0.1], [0, 1.8, 0.24]);
+  }
+  auroraNightPart(group, geometries.cone, orange, [0.07, 0.38, 0.07], [0, 2.02, 0.34], [
+    Math.PI / 2,
+    0,
+    0,
+  ]);
+  [-1, 1].forEach((side) => {
+    auroraNightPart(group, geometries.sphere, eye, [0.04, 0.04, 0.04], [side * 0.13, 2.14, 0.28]);
+  });
+  const feet = [-1, 1].map((side) => {
+    const foot = new THREE.Group();
+    foot.position.set(side * 0.5, 1.55, 0);
+    auroraNightPart(foot, geometries.sphere, body, [0.09, 0.5, 0.22], [side * 0.04, -0.45, 0]);
+    group.add(foot);
+    return foot;
+  }) as [THREE.Group, THREE.Group];
+  [-0.2, 0.2].forEach((x) => {
+    auroraNightPart(group, geometries.box, orange, [0.22, 0.07, 0.4], [x, 0.03, 0.16]);
+  });
+  group.scale.setScalar(chick ? 0.5 : 0.9 + random() * 0.15);
+  context.world.add(group);
+  return { group, feet, phase: random() * 9, walk: false, heading: random() * 7 };
+}
+
+interface AuroraBird {
+  group: THREE.Group;
+  leftWing: THREE.Group;
+  rightWing: THREE.Group;
+}
+
+function auroraNightBird(
+  context: WorldContext,
+  wing: { left: THREE.PlaneGeometry; right: THREE.PlaneGeometry },
+  scale: number,
+  tip: boolean,
+): AuroraBird {
+  const group = new THREE.Group();
+  const feathers = new THREE.MeshStandardMaterial({
+    color: 0xf4f7fb,
+    roughness: 0.9,
+    side: THREE.DoubleSide,
+  });
+  const body = standard('#f4f7fb', 0.9);
+  const beak = standard(tip ? '#e0b8a0' : '#222222', 0.8);
+  const wingTip = standard('#15181c', 0.8);
+  const sphere = new THREE.SphereGeometry(1, 12, 10);
+  const cone = new THREE.ConeGeometry(1, 1, 8);
+  auroraNightPart(group, sphere, body, [0.22, 0.2, 0.6], [0, 0, 0]);
+  auroraNightPart(group, sphere, body, [0.15, 0.15, 0.15], [0, 0.05, 0.6]);
+  auroraNightPart(group, cone, beak, [0.04, 0.2, 0.04], [0, 0.03, 0.8], [Math.PI / 2, 0, 0]);
+  const rightWing = new THREE.Group();
+  const leftWing = new THREE.Group();
+  rightWing.add(new THREE.Mesh(wing.right, feathers));
+  leftWing.add(new THREE.Mesh(wing.left, feathers));
+  if (tip) {
+    [-1, 1].forEach((side) => {
+      auroraNightPart(
+        side > 0 ? rightWing : leftWing,
+        sphere,
+        wingTip,
+        [0.5, 0.02, 0.4],
+        [side * 2.1, 0, 0.05],
+      );
+    });
+  }
+  group.add(rightWing, leftWing);
+  group.scale.setScalar(scale);
+  group.rotation.order = 'YXZ';
+  context.world.add(group);
+  return { group, leftWing, rightWing };
+}
+
+function auroraNightSnowfall(context: WorldContext, random: () => number): THREE.Points {
+  const count = context.compact ? 2400 : 6600;
+  const positions = new Float32Array(count * 3);
+  for (let index = 0; index < count; index += 1) {
+    positions[index * 3] = (random() - 0.5) * 160;
+    positions[index * 3 + 1] = random() * 70;
+    positions[index * 3 + 2] = (random() - 0.5) * 160;
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const snow = new THREE.Points(
+    geometry,
+    new THREE.PointsMaterial({
+      size: 0.45,
+      map: context.glow,
+      color: 0xdff6ff,
+      transparent: true,
+      opacity: 0.8,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  snow.frustumCulled = false;
+  context.world.add(snow);
+  context.update.push((time, delta) => {
+    for (let index = 0; index < count; index += 1) {
+      const offset = index * 3;
+      positions[offset + 1] -= delta * (2.5 + (index % 7) * 0.3);
+      positions[offset] += delta * (1.2 + Math.sin(time * 0.3 + index) * 0.5);
+      if (positions[offset + 1] < 0) positions[offset + 1] = 70;
+      if (positions[offset] > 80) positions[offset] -= 160;
+    }
+    geometry.attributes.position.needsUpdate = true;
+  });
+  return snow;
+}
+
+function auroraNightPlaceCamera(
+  camera: THREE.PerspectiveCamera,
+  target: THREE.Vector3,
+  orbit: { theta: number; phi: number; radius: number },
+): void {
+  camera.position.set(
+    target.x + orbit.radius * Math.sin(orbit.phi) * Math.sin(orbit.theta),
+    target.y + orbit.radius * Math.cos(orbit.phi),
+    target.z + orbit.radius * Math.sin(orbit.phi) * Math.cos(orbit.theta),
+  );
+  camera.position.y = Math.max(
+    camera.position.y,
+    auroraNightHeight(camera.position.x, camera.position.z) + 3,
+    3,
+  );
+  camera.lookAt(target);
+}
+
+function buildAntarcticAuroraNight(context: WorldContext, camera: THREE.PerspectiveCamera): void {
+  const random = seededRandom(20261128);
+  const timeUniform = { value: 0 };
+  const target = AURORA_NIGHT_START.target.clone();
+  auroraNightSkyAndWater(context, timeUniform);
+  auroraNightTerrain(context);
+  auroraNightLights(context);
+
+  const geometries = {
+    sphere: new THREE.SphereGeometry(1, 16, 12),
+    cone: new THREE.ConeGeometry(1, 1, 10),
+    box: new THREE.BoxGeometry(1, 1, 1),
+  };
+
+  // Emperor colony and a single penguin tobogganing across the near ice.
+  const colony: [number, number] = [-27, -12];
+  const penguins: AuroraPenguin[] = [];
+  for (let index = 0; index < 30; index += 1) {
+    const penguin = auroraNightPenguin(context, geometries, index >= 22, random);
+    const angle = random() * Math.PI * 2;
+    const radius = Math.sqrt(random()) * 14;
+    penguin.group.position.set(
+      colony[0] + Math.cos(angle) * radius,
+      0,
+      colony[1] + Math.sin(angle) * radius,
+    );
+    penguin.walk = index < 10;
+    penguins.push(penguin);
+  }
+  const toboggan = new THREE.Group();
+  const rider = auroraNightPenguin(context, geometries, false, random);
+  rider.group.rotation.x = Math.PI / 2;
+  rider.group.position.set(0, 0.5, -1);
+  toboggan.add(rider.group);
+  context.world.add(toboggan);
+
+  // Weddell seal resting on the shelf and an orca circling the open bay.
+  const seal = new THREE.Group();
+  const sealFur = standard('#6b6661', 0.9);
+  const sealPale = standard('#9c968e', 0.9);
+  const sealLight = standard('#b9b2a8', 0.9);
+  const sealEye = new THREE.MeshBasicMaterial({ color: 0x050505 });
+  auroraNightPart(seal, geometries.sphere, sealFur, [2.3, 0.8, 0.85], [0, 0.8, 0]);
+  auroraNightPart(seal, geometries.sphere, sealPale, [2, 0.5, 0.7], [0, 0.55, 0.1]);
+  auroraNightPart(seal, geometries.sphere, sealFur, [0.7, 0.55, 0.55], [2.2, 1, 0]);
+  auroraNightPart(seal, geometries.sphere, sealLight, [0.3, 0.25, 0.3], [2.8, 0.9, 0]);
+  [-1, 1].forEach((side) => {
+    auroraNightPart(seal, geometries.sphere, sealEye, [0.07, 0.07, 0.07], [2.55, 1.25, side * 0.3]);
+    auroraNightPart(
+      seal,
+      geometries.sphere,
+      sealFur,
+      [0.7, 0.12, 0.3],
+      [-2.2, 0.45, side * 0.45],
+      [0, side * 0.4, 0],
+    );
+    auroraNightPart(
+      seal,
+      geometries.sphere,
+      sealFur,
+      [0.5, 0.12, 0.25],
+      [1.2, 0.3, side * 0.75],
+      [side * 0.4, 0, side * 0.3],
+    );
+  });
+  seal.rotation.y = 0.6;
+  seal.position.set(-6, auroraNightHeight(-6, 9) - 0.15, 9);
+  context.world.add(seal);
+
+  const orca = new THREE.Group();
+  const orcaBlack = standard('#0b0d12', 0.35);
+  const orcaWhite = standard('#f4f4f4', 0.4);
+  auroraNightPart(orca, geometries.sphere, orcaBlack, [3.4, 0.95, 0.95], [0, 0, 0]);
+  auroraNightPart(orca, geometries.sphere, orcaWhite, [1.6, 0.6, 0.8], [0.4, -0.35, 0]);
+  auroraNightPart(orca, geometries.sphere, orcaWhite, [0.5, 0.2, 0.1], [1.8, 0.35, 0.8]);
+  auroraNightPart(orca, geometries.cone, orcaBlack, [0.5, 2, 0.12], [0.3, 1.3, 0], [0, 0, 0.3]);
+  auroraNightPart(orca, geometries.sphere, orcaBlack, [0.5, 0.1, 1.2], [-3.4, 0.1, 0]);
+  auroraNightPart(
+    orca,
+    geometries.sphere,
+    orcaBlack,
+    [0.8, 0.12, 0.4],
+    [1, -0.5, 0.9],
+    [0.5, 0, 0],
+  );
+  auroraNightPart(
+    orca,
+    geometries.sphere,
+    orcaBlack,
+    [0.8, 0.12, 0.4],
+    [1, -0.5, -0.9],
+    [-0.5, 0, 0],
+  );
+  context.world.add(orca);
+
+  // Snow petrels and a wandering albatross; no labels are painted over them.
+  const wingGeometry = {
+    left: new THREE.PlaneGeometry(2.2, 0.9).rotateX(-Math.PI / 2).translate(-1.1, 0, 0),
+    right: new THREE.PlaneGeometry(2.2, 0.9).rotateX(-Math.PI / 2).translate(1.1, 0, 0),
+  };
+  const petrels = Array.from({ length: 4 }, () => auroraNightBird(context, wingGeometry, 1, false));
+  const albatross = auroraNightBird(context, wingGeometry, 2.6, true);
+
+  // Rounded icebergs with a little slow bob, just as in the study.
+  const icebergs = [
+    [-10, 22, 4],
+    [18, 40, 5.5],
+    [-18, 40, 3.5],
+    [22, 24, 3],
+    [2, 48, 6],
+    [2, 31, 2.5],
+  ].map(([x, z, size], index) => {
+    const geometry = new THREE.IcosahedronGeometry(1, 1);
+    const position = geometry.attributes.position as THREE.BufferAttribute;
+    for (let vertex = 0; vertex < position.count; vertex += 1) {
+      const factor =
+        0.75 +
+        auroraNightHash(
+          position.getX(vertex) * 13.1 + position.getY(vertex) * 7.7,
+          position.getZ(vertex) * 17.3 + index,
+        ) *
+          0.5;
+      position.setXYZ(
+        vertex,
+        position.getX(vertex) * factor,
+        position.getY(vertex) * factor * 0.85,
+        position.getZ(vertex) * factor,
+      );
+    }
+    const iceberg = new THREE.Mesh(
+      geometry,
+      new THREE.MeshStandardMaterial({
+        color: 0xaee8f5,
+        emissive: 0x0a3a40,
+        roughness: 0.2,
+        flatShading: true,
+      }),
+    );
+    iceberg.scale.set(size, size * 0.8, size);
+    iceberg.position.set(x, size * 0.3, z);
+    context.world.add(iceberg);
+    return { iceberg, baseY: size * 0.3 };
+  });
+
+  const snow = auroraNightSnowfall(context, random);
+  const orbit = {
+    theta: AURORA_NIGHT_START.theta,
+    phi: AURORA_NIGHT_START.phi,
+    radius: AURORA_NIGHT_START.radius,
+  };
+  const goal = { ...orbit };
+  auroraNightPlaceCamera(camera, target, orbit);
+  context.update.push((time, delta) => {
+    timeUniform.value = time;
+
+    penguins.forEach((penguin) => {
+      const step = Math.sin(time * 7 + penguin.phase);
+      const { x, z } = penguin.group.position;
+      if (penguin.walk) {
+        penguin.group.position.x += Math.sin(penguin.heading) * 2.4 * delta;
+        penguin.group.position.z += Math.cos(penguin.heading) * 2.4 * delta;
+        if (Math.hypot(x - colony[0], z - colony[1]) > 15) {
+          penguin.heading =
+            Math.atan2(colony[0] - x, colony[1] - z) + (random() - 0.5);
+        }
+        penguin.group.rotation.y = penguin.heading;
+        penguin.group.rotation.z = step * 0.12;
+      } else {
+        penguin.group.rotation.y = penguin.heading + Math.sin(time * 0.4 + penguin.phase) * 0.7;
+      }
+      penguin.group.position.y = auroraNightHeight(x, z) + (penguin.walk ? Math.abs(step) * 0.1 : 0);
+      const swing = penguin.walk ? Math.abs(step) * 0.4 : Math.sin(time + penguin.phase) * 0.04;
+      penguin.feet[0].rotation.z = -(0.2 + swing);
+      penguin.feet[1].rotation.z = 0.2 + swing;
+    });
+
+    const tobogganAngle = time * 0.4;
+    const tobogganX = -12 + Math.cos(tobogganAngle) * 10;
+    const tobogganZ = -4 + Math.sin(tobogganAngle) * 6;
+    toboggan.position.set(
+      tobogganX,
+      auroraNightHeight(tobogganX, tobogganZ),
+      tobogganZ,
+    );
+    toboggan.rotation.set(
+      0,
+      Math.atan2(-Math.sin(tobogganAngle) * 10, Math.cos(tobogganAngle) * 6),
+      Math.sin(time * 3) * 0.05,
+    );
+    rider.feet[0].rotation.z = -(0.5 + Math.sin(time * 6) * 0.3);
+    rider.feet[1].rotation.z = 0.5 + Math.sin(time * 6) * 0.3;
+
+    seal.scale.y = 1 + Math.sin(time * 1.6) * 0.03;
+    const orcaAngle = time * 0.18;
+    orca.position.set(
+      2 + Math.cos(orcaAngle) * 16,
+      -0.5 + Math.sin(time * 0.8) * 0.5,
+      30 + Math.sin(orcaAngle) * 10,
+    );
+    orca.rotation.y = Math.atan2(-Math.cos(orcaAngle) * 10, -Math.sin(orcaAngle) * 16);
+    orca.rotation.z = Math.cos(time * 0.8) * 0.12;
+
+    petrels.forEach((bird, index) => {
+      const angle = time * (0.25 + index * 0.03) + index * 1.6;
+      const radius = 22 + index * 5;
+      bird.group.position.set(
+        -10 + Math.cos(angle) * radius,
+        14 + index * 2 + Math.sin(time * 0.7 + index) * 2,
+        10 + Math.sin(angle) * radius,
+      );
+      bird.group.rotation.set(
+        0,
+        Math.atan2(-Math.sin(angle), Math.cos(angle)),
+        0.25,
+      );
+      const flap = Math.sin(time * 8 + index) * 0.6;
+      bird.rightWing.rotation.z = flap;
+      bird.leftWing.rotation.z = -flap;
+    });
+    const albatrossAngle = time * 0.08;
+    albatross.group.position.set(
+      Math.cos(albatrossAngle) * 70,
+      26 + Math.sin(time * 0.3) * 4,
+      -20 + Math.sin(albatrossAngle) * 55,
+    );
+    albatross.group.rotation.set(
+      0,
+      Math.atan2(-Math.sin(albatrossAngle) * 70, Math.cos(albatrossAngle) * 55),
+      0.3,
+    );
+    const glide = Math.sin(time * 1.2) * 0.18;
+    albatross.rightWing.rotation.z = glide;
+    albatross.leftWing.rotation.z = -glide;
+
+    icebergs.forEach(({ iceberg, baseY }, index) => {
+      iceberg.position.y = baseY + Math.sin(time * 0.6 + index) * 0.15;
+      iceberg.rotation.y += delta * 0.02;
+    });
+
+    goal.theta += delta * 0.04;
+    const smoothing = Math.min(1, delta * 3);
+    orbit.theta += (goal.theta - orbit.theta) * smoothing;
+    orbit.phi += (goal.phi - orbit.phi) * smoothing;
+    orbit.radius += (goal.radius - orbit.radius) * smoothing;
+    auroraNightPlaceCamera(camera, target, orbit);
+    snow.position.set(target.x, 0, target.z);
+  });
+}
+
 function buildWinter(context: WorldContext, night: boolean, camera: THREE.PerspectiveCamera): void {
   if (!night) {
     buildAntarcticDay(context, camera);
     return;
   }
-  addAuroraSky(context);
-  addAntarcticBackdrop(context, true);
-  addPolarSnowfall(context, context.compact ? 320 : 900);
-  addLights(context, {
-    sky: '#7fb3df',
-    ground: '#3f6587',
-    sun: '#b8d2ff',
-    sunPower: 0.38,
-    ambient: 0.28,
-  });
-  // Flying birds stay in the night sky; daylight belongs to penguins, seals, and orca.
-  addAntarcticPetrels(context, true);
-  addAurora(context);
-  addMoon(context, [-30, 18, -60], 1.1);
-  addGlow(context, '#dff1ff', [-30, 18, -60], 18, 0.7);
-  addWater(context, { color: '#061c2e', z: 16, width: 46, depth: 10, wave: 0.045 });
-  addAntarcticWildlife(context, true);
-  addPenguinWalkers(context, true);
+  buildAntarcticAuroraNight(context, camera);
 }
 
 /* -------------------------------------------------------------------------
@@ -3755,7 +3469,575 @@ function buildDesertNight(context: WorldContext, camera: THREE.PerspectiveCamera
   });
 }
 
-function buildSummer(context: WorldContext, night: boolean): void {
+/* -------------------------------------------------------------------------
+   Summer day: a faithful port of the "Blue day at sea" study. A yacht under
+   full sail, dolphins, a humpback, turtle, manta, reef fish and gulls share a
+   shader ocean under a daylight sky. There are no labels, captions or controls
+   in the artwork, and the camera keeps orbiting for as long as motion is
+   allowed. Nothing in the other five scenes is touched.
+   ------------------------------------------------------------------------- */
+function buildBlueDayAtSea(context: WorldContext, camera: THREE.PerspectiveCamera): void {
+  const timeUniform = { value: 0 };
+  const sunDirection = new THREE.Vector3(-0.35, 0.4, -0.85).normalize();
+  const random = seededRandom(20260828);
+
+  const noiseGlsl = `
+float hsh(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float nz(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hsh(i),hsh(i+vec2(1.,0.)),f.x),mix(hsh(i+vec2(0.,1.)),hsh(i+vec2(1.,1.)),f.x),f.y);}
+float fbm(vec2 p){return .5*nz(p)+.25*nz(p*2.03+7.)+.125*nz(p*4.1+3.)+.0625*nz(p*8.3);}
+`;
+  const skyGlsl = `
+vec3 skyCol(vec3 d){float y=max(d.y,0.);vec3 c=mix(vec3(.74,.87,.95),vec3(.16,.42,.86),pow(y,.5));float s=max(dot(d,sun),0.);
+c+=vec3(1.,.86,.62)*(pow(s,6.)*.25+pow(s,400.)*4.);return c;}
+`;
+
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(2500, 32, 16),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: { t: timeUniform, sun: { value: sunDirection } },
+      vertexShader: 'varying vec3 v;void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+      fragmentShader: `varying vec3 v;uniform float t;uniform vec3 sun;${noiseGlsl}${skyGlsl}
+void main(){vec3 d=normalize(v);vec3 c=skyCol(d);
+vec2 u=d.xz/(max(d.y,0.)+.22)*1.3+vec2(t*.012,0.);
+float n=fbm(u*1.4),m=smoothstep(.5,.78,n)*smoothstep(0.,.12,d.y),sh=fbm(u*1.4+vec2(.12,.1));
+vec3 cl=mix(vec3(.62,.7,.8),vec3(1.,.99,.96),clamp(.5+(n-sh)*6.,0.,1.));
+gl_FragColor=vec4(mix(c,cl,m*.9),1.);}`,
+    }),
+  );
+  sky.renderOrder = -1;
+  context.world.add(sky);
+
+  const glareCanvas = document.createElement('canvas');
+  glareCanvas.width = 128;
+  glareCanvas.height = 128;
+  const glareContext = glareCanvas.getContext('2d');
+  if (glareContext) {
+    const gradient = glareContext.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gradient.addColorStop(0, 'rgba(255,255,255,1)');
+    gradient.addColorStop(0.2, 'rgba(255,255,255,.7)');
+    gradient.addColorStop(0.5, 'rgba(255,255,255,.18)');
+    gradient.addColorStop(1, 'rgba(255,255,255,0)');
+    glareContext.fillStyle = gradient;
+    glareContext.fillRect(0, 0, 128, 128);
+  }
+  const glareTexture = new THREE.CanvasTexture(glareCanvas);
+  glareTexture.colorSpace = THREE.LinearSRGBColorSpace;
+  context.textures.push(glareTexture);
+  const glare = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glareTexture,
+      color: 0xfff0c8,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+      opacity: 0.9,
+    }),
+  );
+  glare.scale.set(700, 700, 1);
+  glare.position.copy(sunDirection).multiplyScalar(2000);
+  context.world.add(glare);
+
+  context.world.add(new THREE.HemisphereLight(0xcfe8ff, 0x2a6a8a, 0.85));
+  const daylight = new THREE.DirectionalLight(0xfff2dc, 1.9);
+  daylight.position.copy(sunDirection).multiplyScalar(100);
+  context.world.add(daylight);
+
+  const waves = [
+    [0.8, 0.6, 0.5, 0.11],
+    [-0.5, 0.85, 0.35, 0.17],
+    [0.95, -0.3, 0.2, 0.31],
+    [-0.2, -0.97, 0.12, 0.53],
+  ].map(([x, z, amplitude, k]) => {
+    const length = Math.hypot(x, z);
+    return { dx: x / length, dz: z / length, amplitude, k, w: Math.sqrt(9.8 * k) };
+  });
+  const waveHeight = (x: number, z: number, time: number) => {
+    let height = 0;
+    for (const wave of waves) {
+      height += wave.amplitude * Math.sin(wave.k * (wave.dx * x + wave.dz * z) - wave.w * time);
+    }
+    return height;
+  };
+  const f4 = (value: number) => value.toFixed(4);
+  const waveGlsl = waves
+    .map((wave) => {
+      const phase = `${f4(wave.k)}*(${f4(wave.dx)}*p.x+${f4(wave.dz)}*p.y)-${f4(wave.w)}*t`;
+      return `h+=${f4(wave.amplitude)}*sin(${phase});g+=vec2(${f4(wave.dx)},${f4(wave.dz)})*${f4(wave.amplitude * wave.k)}*cos(${phase});`;
+    })
+    .join('');
+
+  const waterSegments = context.compact ? 180 : 420;
+  const water = new THREE.Mesh(
+    new THREE.PlaneGeometry(1400, 1400, waterSegments, waterSegments).rotateX(-Math.PI / 2),
+    new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: { t: timeUniform, sun: { value: sunDirection } },
+      vertexShader: `uniform float t;varying vec3 wp,vn;varying float hh;void main(){vec2 p=position.xz;float h=0.;vec2 g=vec2(0.);${waveGlsl}wp=vec3(p.x,h,p.y);vn=normalize(vec3(-g.x,1.,-g.y));hh=h;gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);}`,
+      fragmentShader: `varying vec3 wp,vn;varying float hh;uniform float t;uniform vec3 sun;${noiseGlsl}${skyGlsl}
+void main(){vec3 V=normalize(cameraPosition-wp),N=normalize(vn);
+vec2 q=wp.xz*.5+vec2(t*.15,t*.1);float e=.08,d0=fbm(q);
+N=normalize(N+vec3(d0-fbm(q+vec2(e,0.)),0.,d0-fbm(q+vec2(0.,e)))*1.6);
+float fr=.03+.97*pow(1.-max(dot(N,V),0.),5.);
+vec3 R=reflect(-V,N);R.y=abs(R.y);
+float dp=clamp(hh*.5+.5,0.,1.);
+vec3 body=mix(vec3(0.,.16,.27),vec3(.02,.52,.56),dp*dp)+vec3(0.,.25,.2)*pow(max(dot(N,sun),0.),3.)*.25;
+float foam=smoothstep(.62,.95,hh*.75+fbm(wp.xz*.8-t*.25)*.4);
+vec3 c=mix(body,skyCol(R),fr)+foam*vec3(.9,.96,1.);
+float dist=length(cameraPosition-wp),hz=1.-exp(-dist*dist*.00001);
+c=mix(c,vec3(.74,.87,.95),hz);
+gl_FragColor=vec4(c,mix(mix(.55,1.,fr),1.,max(hz,foam*.8)));}`,
+    }),
+  );
+  water.renderOrder = 2;
+  context.world.add(water);
+
+  const sphereGeometry = new THREE.SphereGeometry(1, 16, 12);
+  const coneGeometry = new THREE.ConeGeometry(1, 1, 10);
+  const cylinderGeometry = new THREE.CylinderGeometry(1, 1, 1, 10);
+  const eyeMaterial = new THREE.MeshBasicMaterial({ color: 0x050505 });
+  const seaMaterial = (color: number, roughness = 0.5, metalness = 0) =>
+    new THREE.MeshStandardMaterial({ color, roughness, metalness });
+  const part = (
+    group: THREE.Group,
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    scale: [number, number, number],
+    position: [number, number, number],
+    rotation?: [number, number, number],
+  ) => {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.scale.set(...scale);
+    mesh.position.set(...position);
+    if (rotation) mesh.rotation.set(...rotation);
+    group.add(mesh);
+    return mesh;
+  };
+  const place = (group: THREE.Group, scale: number) => {
+    group.rotation.order = 'YXZ';
+    group.scale.setScalar(scale);
+    context.world.add(group);
+    return group;
+  };
+
+  ([
+    [-420, -6, -520, 1, 0.9],
+    [480, -6, -600, 0.8, 1.2],
+  ] as const).forEach(([x, y, z, scale, key]) => {
+    const geometry = new THREE.IcosahedronGeometry(1, 4);
+    const position = geometry.attributes.position as THREE.BufferAttribute;
+    const colors = new Float32Array(position.count * 3);
+    for (let index = 0; index < position.count; index += 1) {
+      const u = position.getX(index);
+      const v = position.getY(index);
+      const w = position.getZ(index);
+      const noise = 0.8 + 0.4 * ((Math.sin(u * 5 + key) * Math.cos(w * 4) + 1) / 2);
+      const height = Math.max(v, 0) * noise;
+      position.setXYZ(index, u * 130 * scale, height * 60 * scale + (v < 0 ? v * 5 : 0), w * 80 * scale);
+      const color: [number, number, number] = v < 0.12 ? [0.8, 0.72, 0.5] : [0.12 + 0.2 * height, 0.36 + 0.2 * height, 0.14];
+      colors.set(color, index * 3);
+    }
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.computeVertexNormals();
+    const island = new THREE.Mesh(
+      geometry,
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }),
+    );
+    island.position.set(x, y, z);
+    context.world.add(island);
+  });
+
+  const sailGeometry = (
+    a: THREE.Vector3,
+    b: THREE.Vector3,
+    c: THREE.Vector3,
+    belly: number,
+    material: THREE.Material,
+  ) => {
+    const geometry = new THREE.PlaneGeometry(1, 1, 8, 12);
+    const position = geometry.attributes.position as THREE.BufferAttribute;
+    for (let index = 0; index < position.count; index += 1) {
+      const i = position.getX(index) + 0.5;
+      const j = position.getY(index) + 0.5;
+      const p = a.clone().multiplyScalar((1 - i) * (1 - j))
+        .add(b.clone().multiplyScalar(i * (1 - j)))
+        .add(c.clone().multiplyScalar(j));
+      position.setXYZ(index, p.x + Math.sin(Math.PI * i) * (1 - j) * belly, p.y, p.z);
+    }
+    geometry.computeVertexNormals();
+    return new THREE.Mesh(geometry, material);
+  };
+
+  const yacht = new THREE.Group();
+  const hullGeometry = new THREE.BoxGeometry(2.4, 1.3, 9, 6, 5, 18);
+  const hullPosition = hullGeometry.attributes.position as THREE.BufferAttribute;
+  const hullColors = new Float32Array(hullPosition.count * 3);
+  for (let index = 0; index < hullPosition.count; index += 1) {
+    let x = hullPosition.getX(index);
+    let y = hullPosition.getY(index);
+    const z = hullPosition.getZ(index);
+    const u = (z + 4.5) / 9;
+    const bow = Math.max(0, (u - 0.3) / 0.7);
+    const width = (1 - Math.pow(bow, 2.3)) * (u < 0.12 ? 0.8 + u * 1.6 : 1);
+    x *= width * (1 + Math.min(0, y) * 0.55);
+    y += (y < 0 ? Math.pow(bow, 2) * 0.6 + Math.pow(1 - u, 3) * 0.25 : 0) + 0.7 * Math.pow(u - 0.45, 2) * (y > 0 ? 1 : 0.2);
+    hullPosition.setXYZ(index, x, y, z);
+    hullColors.set(y < -0.3 ? [0.1, 0.15, 0.3] : [0.97, 0.97, 0.95], index * 3);
+  }
+  hullGeometry.setAttribute('color', new THREE.BufferAttribute(hullColors, 3));
+  hullGeometry.computeVertexNormals();
+  yacht.add(new THREE.Mesh(hullGeometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.1 })));
+  part(yacht, new THREE.BoxGeometry(1, 1, 1), seaMaterial(0xb98a56, 0.8), [1.8, 0.05, 6], [0, 0.72, 0]);
+  part(yacht, new THREE.BoxGeometry(1, 1, 1), seaMaterial(0xf4f4f2, 0.3), [1.5, 0.5, 2.4], [0, 1, -0.6]);
+  part(yacht, new THREE.BoxGeometry(1, 1, 1), seaMaterial(0x112a44, 0.1, 0.8), [1.55, 0.18, 2], [0, 1.08, -0.6]);
+  part(yacht, new THREE.BoxGeometry(1, 1, 1), seaMaterial(0xf4f4f2, 0.3), [1.6, 0.07, 2.5], [0, 1.3, -0.6]);
+  part(yacht, cylinderGeometry, seaMaterial(0xd8dde2, 0.3, 0.8), [0.07, 11, 0.07], [0, 6.2, 0.7]);
+  part(yacht, cylinderGeometry, seaMaterial(0xd8dde2, 0.3, 0.8), [0.05, 3.8, 0.05], [0, 1.8, -1.2], [Math.PI / 2, 0, 0]);
+  const sailMaterial = new THREE.MeshStandardMaterial({
+    color: 0xfdfdfb,
+    roughness: 0.9,
+    side: THREE.DoubleSide,
+    emissive: 0x353535,
+  });
+  const vector = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  yacht.add(sailGeometry(vector(0, 1.8, 0.7), vector(0, 1.8, -3), vector(0, 10.8, 0.7), 0.6, sailMaterial));
+  yacht.add(sailGeometry(vector(0, 1, 4), vector(0, 1.6, 0.6), vector(0, 9.6, 0.9), 0.45, sailMaterial));
+  place(yacht, 1);
+
+  const wakeCount = context.compact ? 160 : 300;
+  const wakePositions = new Float32Array(wakeCount * 3);
+  const wakeColors = new Float32Array(wakeCount * 3);
+  const wakeAges = new Float32Array(wakeCount).fill(9);
+  const wakeVelocity = new Float32Array(wakeCount);
+  const wakeGeometry = new THREE.BufferGeometry();
+  wakeGeometry.setAttribute('position', new THREE.BufferAttribute(wakePositions, 3));
+  wakeGeometry.setAttribute('color', new THREE.BufferAttribute(wakeColors, 3));
+  const wake = new THREE.Points(
+    wakeGeometry,
+    new THREE.PointsMaterial({
+      size: 3,
+      map: glareTexture,
+      vertexColors: true,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  wake.frustumCulled = false;
+  wake.renderOrder = 3;
+  context.world.add(wake);
+  let wakeIndex = 0;
+
+  const rings = Array.from({ length: 12 }, () => {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.7, 1, 28).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    ring.visible = false;
+    ring.renderOrder = 3;
+    context.world.add(ring);
+    return ring;
+  });
+  let ringIndex = 0;
+  const splash = (x: number, z: number, scale: number) => {
+    const ring = rings[ringIndex++ % rings.length];
+    ring.position.set(x, waveHeight(x, z, timeUniform.value) + 0.2, z);
+    ring.userData = { age: 0, scale };
+    ring.scale.setScalar(scale);
+    ring.visible = true;
+  };
+
+  const makeDolphin = () => {
+    const group = new THREE.Group();
+    const body = seaMaterial(0x6b8294, 0.35);
+    const belly = seaMaterial(0xe4edf2, 0.4);
+    part(group, sphereGeometry, body, [0.42, 0.4, 1.25], [0, 0, 0]);
+    part(group, sphereGeometry, belly, [0.34, 0.28, 1.1], [0, -0.12, 0.08]);
+    part(group, sphereGeometry, body, [0.2, 0.18, 0.45], [0, 0.02, 1.35]);
+    part(group, sphereGeometry, belly, [0.1, 0.09, 0.4], [0, -0.03, 1.7]);
+    part(group, coneGeometry, body, [0.2, 0.55, 0.05], [0, 0.5, 0.1], [-0.5, 0, 0]);
+    [-1, 1].forEach((side) => {
+      part(group, sphereGeometry, body, [0.4, 0.05, 0.18], [side * 0.4, -0.2, 0.5], [0, 0, -side * 0.6]);
+      part(group, sphereGeometry, eyeMaterial, [0.05, 0.05, 0.05], [side * 0.3, 0.1, 1]);
+    });
+    const tail = new THREE.Group();
+    tail.position.z = -1.1;
+    group.add(tail);
+    part(tail, sphereGeometry, body, [0.2, 0.2, 0.7], [0, 0, -0.5]);
+    const flukes = new THREE.Group();
+    flukes.position.z = -1.15;
+    tail.add(flukes);
+    [-1, 1].forEach((side) => part(flukes, sphereGeometry, body, [0.5, 0.04, 0.2], [side * 0.4, 0, 0], [0, side * 0.35, 0]));
+    group.userData = { tail, air: false };
+    return place(group, 1.2);
+  };
+  const dolphins = [0, 1, 2, 3].map(makeDolphin);
+
+  const whale = (() => {
+    const group = new THREE.Group();
+    const body = seaMaterial(0x2e3b47, 0.5);
+    const belly = seaMaterial(0xe8eef0, 0.5);
+    part(group, sphereGeometry, body, [1.1, 0.95, 3.4], [0, 0, 0]);
+    part(group, sphereGeometry, belly, [0.9, 0.6, 3], [0, -0.4, 0.2]);
+    part(group, sphereGeometry, body, [0.95, 0.6, 1.2], [0, 0.05, 2.9]);
+    part(group, coneGeometry, body, [0.25, 0.45, 0.3], [0, 0.95, -0.6], [-0.4, 0, 0]);
+    [-1, 1].forEach((side) => {
+      part(group, sphereGeometry, belly, [1.9, 0.08, 0.4], [side * 1.8, -0.5, 1.4], [0, side * 0.5, -side * 0.5]);
+      part(group, sphereGeometry, eyeMaterial, [0.07, 0.07, 0.07], [side * 0.75, 0.15, 3.1]);
+    });
+    const tail = new THREE.Group();
+    tail.position.z = -3.2;
+    group.add(tail);
+    part(tail, sphereGeometry, body, [0.5, 0.45, 1.8], [0, 0, -1.4]);
+    const flukes = new THREE.Group();
+    flukes.position.z = -3.1;
+    tail.add(flukes);
+    [-1, 1].forEach((side) => part(flukes, sphereGeometry, body, [1.5, 0.07, 0.5], [side * 1.2, 0, 0], [0, side * 0.3, 0]));
+    group.userData = { tail, air: false };
+    return place(group, 2.6);
+  })();
+
+  const turtle = (() => {
+    const group = new THREE.Group();
+    const shell = seaMaterial(0x6e5b2f, 0.7);
+    const skin = seaMaterial(0x9a8a50, 0.8);
+    part(group, sphereGeometry, shell, [0.9, 0.35, 1.1], [0, 0, 0]);
+    part(group, sphereGeometry, skin, [0.7, 0.2, 0.9], [0, -0.2, 0]);
+    part(group, sphereGeometry, skin, [0.28, 0.24, 0.35], [0, 0, 1.2]);
+    part(group, sphereGeometry, skin, [0.12, 0.1, 0.3], [0, -0.02, -1.15]);
+    const flippers = [-1, 1].map((side) => {
+      const flipper = new THREE.Group();
+      flipper.position.set(side * 0.8, 0, 0.5);
+      part(flipper, sphereGeometry, skin, [0.9, 0.06, 0.3], [side * 0.8, 0, 0]);
+      group.add(flipper);
+      return flipper;
+    });
+    [-1, 1].forEach((side) => part(group, sphereGeometry, skin, [0.35, 0.05, 0.2], [side * 0.5, 0, -0.85], [0, side * 0.5, 0]));
+    group.userData = { flippers };
+    return place(group, 1.5);
+  })();
+
+  const manta = (() => {
+    const group = new THREE.Group();
+    const body = seaMaterial(0x1b2733, 0.5);
+    const belly = seaMaterial(0xeef3f5, 0.5);
+    part(group, sphereGeometry, body, [0.8, 0.12, 1.2], [0, 0, 0]);
+    part(group, sphereGeometry, belly, [0.75, 0.05, 1.1], [0, -0.1, 0]);
+    part(group, cylinderGeometry, body, [0.03, 2.2, 0.03], [0, 0, -2.3], [Math.PI / 2, 0, 0]);
+    const wings = [-1, 1].map((side) => {
+      const wing = new THREE.Group();
+      wing.position.set(side * 0.6, 0, 0);
+      part(wing, sphereGeometry, body, [1.8, 0.05, 0.9], [side * 1.6, 0, 0]);
+      part(wing, sphereGeometry, belly, [1.7, 0.03, 0.8], [side * 1.6, -0.06, 0]);
+      group.add(wing);
+      return wing;
+    });
+    [-1, 1].forEach((side) => part(group, coneGeometry, body, [0.1, 0.4, 0.1], [side * 0.3, 0, 1.3], [Math.PI / 2, 0, 0]));
+    group.userData = { wings };
+    return place(group, 1.6);
+  })();
+
+  const fishCount = context.compact ? 48 : 80;
+  const fish = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(1, 8, 6),
+    seaMaterial(0xffffff, 0.4),
+    fishCount,
+  );
+  const fishDummy = new THREE.Object3D();
+  const fishColor = new THREE.Color();
+  for (let index = 0; index < fishCount; index += 1) {
+    fish.setColorAt(index, fishColor.setHex([0xffd23a, 0xcfe3ee, 0x4aa0ff][index % 3]));
+  }
+  if (fish.instanceColor) fish.instanceColor.needsUpdate = true;
+  fish.frustumCulled = false;
+  context.world.add(fish);
+  const fishCenter = new THREE.Vector3();
+
+  const gulls = Array.from({ length: 7 }, () => {
+    const group = new THREE.Group();
+    const feather = seaMaterial(0xf8f8f6, 0.8);
+    part(group, sphereGeometry, feather, [0.22, 0.2, 0.55], [0, 0, 0]);
+    part(group, sphereGeometry, feather, [0.14, 0.14, 0.14], [0, 0.05, 0.55]);
+    part(group, coneGeometry, seaMaterial(0xe8b030, 0.8), [0.04, 0.2, 0.04], [0, 0.03, 0.72], [Math.PI / 2, 0, 0]);
+    part(group, sphereGeometry, feather, [0.15, 0.03, 0.3], [0, 0, -0.6]);
+    const wings = [-1, 1].map((side) => {
+      const wing = new THREE.Group();
+      wing.position.set(side * 0.15, 0.05, 0.1);
+      part(wing, sphereGeometry, seaMaterial(0xdfe3e6, 0.8), [0.9, 0.03, 0.3], [side * 0.9, 0, 0]);
+      part(wing, sphereGeometry, seaMaterial(0x181818, 0.8), [0.4, 0.03, 0.22], [side * 1.7, 0, 0.05]);
+      group.add(wing);
+      return wing;
+    });
+    group.userData = { wings };
+    return place(group, 1.4);
+  });
+
+  const orbitTarget = new THREE.Vector3(0, 4, -40);
+  const orbit = { theta: 0, phi: 1.5, radius: 70 };
+  const orbitGoal = { ...orbit };
+  const placeCamera = () => {
+    camera.position.set(
+      orbitTarget.x + orbit.radius * Math.sin(orbit.phi) * Math.sin(orbit.theta),
+      orbitTarget.y + orbit.radius * Math.cos(orbit.phi),
+      orbitTarget.z + orbit.radius * Math.sin(orbit.phi) * Math.cos(orbit.theta),
+    );
+    camera.position.y = Math.max(camera.position.y, 2.4);
+    camera.lookAt(orbitTarget);
+  };
+  placeCamera();
+
+  context.update.push((time, delta) => {
+    const step = Math.min(delta, 0.05);
+    timeUniform.value = time;
+
+    {
+      const angle = time * 0.045;
+      const x = Math.cos(angle) * 75;
+      const z = -45 + Math.sin(angle) * 40;
+      const yaw = Math.atan2(-Math.sin(angle) * 75, Math.cos(angle) * 40);
+      const forward = [Math.sin(yaw), Math.cos(yaw)];
+      const right = [Math.cos(yaw), -Math.sin(yaw)];
+      const bowHeight = waveHeight(x + forward[0] * 4, z + forward[1] * 4, time);
+      const sternHeight = waveHeight(x - forward[0] * 4, z - forward[1] * 4, time);
+      const rightHeight = waveHeight(x + right[0] * 1.2, z + right[1] * 1.2, time);
+      const leftHeight = waveHeight(x - right[0] * 1.2, z - right[1] * 1.2, time);
+      yacht.position.set(x, (bowHeight + sternHeight + rightHeight + leftHeight) / 4 + 0.1, z);
+      yacht.rotation.set(-Math.atan2(bowHeight - sternHeight, 8), yaw, Math.atan2(rightHeight - leftHeight, 2.4) + 0.12);
+      yacht.updateMatrixWorld();
+      for (let count = 0; count < 2; count += 1) {
+        const spray = yacht.localToWorld(new THREE.Vector3((random() - 0.5) * 1.4, 0, -4.5));
+        const index = wakeIndex++ % wakeCount;
+        wakePositions.set([spray.x, waveHeight(spray.x, spray.z, time) + 0.15, spray.z], index * 3);
+        wakeAges[index] = 0;
+        wakeVelocity[index] = (random() - 0.5) * 1.5;
+      }
+      for (let index = 0; index < wakeCount; index += 1) {
+        wakeAges[index] += step;
+        const fade = Math.max(0, 1 - wakeAges[index] / 7) * (wakeAges[index] < 9 ? 1 : 0);
+        wakePositions[index * 3] += wakeVelocity[index] * step;
+        wakePositions[index * 3 + 1] = waveHeight(wakePositions[index * 3], wakePositions[index * 3 + 2], time) + 0.15;
+        wakeColors.set([fade, fade, fade], index * 3);
+      }
+      wakeGeometry.attributes.position.needsUpdate = true;
+      wakeGeometry.attributes.color.needsUpdate = true;
+    }
+
+    dolphins.forEach((dolphin, index) => {
+      const angle = time * 0.1 + index * 0.55;
+      const radius = 38 + index * 5;
+      const phase = ((time + index * 1.3) % 5) / 5;
+      const airborne = phase < 0.3;
+      const jump = phase / 0.3;
+      const x = Math.cos(angle) * radius + 8;
+      const z = Math.sin(angle) * radius - 35;
+      const y = airborne ? -1.4 + Math.sin(Math.PI * jump) * 5.6 : -1.4 + Math.sin(time * 2 + index) * 0.2;
+      dolphin.position.set(x, y + (airborne ? 0 : waveHeight(x, z, time) * 0.8), z);
+      dolphin.rotation.set(airborne ? -Math.cos(Math.PI * jump) : Math.sin(time * 2 + index) * 0.1, Math.atan2(-Math.sin(angle), Math.cos(angle)), 0);
+      if (airborne !== dolphin.userData.air) splash(x, z, airborne ? 1.2 : 1.6);
+      dolphin.userData.air = airborne;
+      (dolphin.userData.tail as THREE.Group).rotation.x = Math.sin(time * 8 + index) * 0.4;
+    });
+
+    {
+      const phase = (time + 4) % 16;
+      const airborne = phase < 3.4;
+      const jump = phase / 3.4;
+      const x = -38 + jump * 14;
+      const z = -70;
+      whale.position.set(x, airborne ? -6 + Math.sin(Math.PI * jump) * 10 : -14, z);
+      whale.rotation.set(airborne ? -Math.cos(Math.PI * jump) * 1.1 : 0, Math.PI / 2, airborne ? jump * 2.6 : 0);
+      if (airborne !== whale.userData.air) splash(x, z, airborne ? 5 : 7);
+      whale.userData.air = airborne;
+      (whale.userData.tail as THREE.Group).rotation.x = Math.sin(time * 3) * 0.3;
+    }
+
+    {
+      const angle = time * 0.12;
+      const x = -8 + Math.cos(angle) * 14;
+      const z = -30 + Math.sin(angle) * 14;
+      turtle.position.set(x, -2.4 + Math.sin(time * 0.5) * 0.4, z);
+      turtle.rotation.y = Math.atan2(-Math.sin(angle), Math.cos(angle));
+      (turtle.userData.flippers as THREE.Group[]).forEach((flipper, index) => {
+        flipper.rotation.z = (index ? 1 : -1) * Math.sin(time * 1.8) * 0.5;
+      });
+      const mantaAngle = time * 0.09;
+      const mantaX = 22 + Math.cos(mantaAngle) * 28;
+      const mantaZ = -45 + Math.sin(mantaAngle) * 28;
+      manta.position.set(mantaX, -4.5 + Math.sin(time * 0.4) * 0.5, mantaZ);
+      manta.rotation.set(0, Math.atan2(-Math.sin(mantaAngle), Math.cos(mantaAngle)), Math.sin(time * 0.3) * 0.1);
+      (manta.userData.wings as THREE.Group[]).forEach((wing, index) => {
+        wing.rotation.z = (index ? 1 : -1) * Math.sin(time * 1.3) * 0.35;
+      });
+    }
+
+    {
+      const schoolCenter = (at: number): [number, number, number] => [
+        -5 + Math.cos(at * 0.15) * 22,
+        -3.2 + Math.sin(at * 0.3) * 0.8,
+        -35 + Math.sin(at * 0.15) * 18,
+      ];
+      fishCenter.set(...schoolCenter(time));
+      for (let index = 0; index < fishCount; index += 1) {
+        const positionAt = (at: number) => {
+          const radius = 2 + (index % 5) * 0.6;
+          const angle = index * 2.4 + at * (0.8 + (index % 3) * 0.1);
+          const center = schoolCenter(at);
+          return [
+            center[0] + Math.cos(angle) * radius * (1 + 0.3 * Math.sin(at + index)),
+            center[1] + Math.sin(index * 3 + at * 0.7) * 1.2,
+            center[2] + Math.sin(angle) * radius * 0.6,
+          ];
+        };
+        const current = positionAt(time);
+        const next = positionAt(time + 0.05);
+        fishDummy.position.set(current[0], current[1], current[2]);
+        fishDummy.lookAt(next[0], next[1], next[2]);
+        fishDummy.scale.set(0.12, 0.14, 0.4);
+        fishDummy.updateMatrix();
+        fish.setMatrixAt(index, fishDummy.matrix);
+      }
+      fish.instanceMatrix.needsUpdate = true;
+    }
+
+    gulls.forEach((gull, index) => {
+      const angle = time * (0.4 + index * 0.03) + index * 2;
+      const radius = 9 + index * 2;
+      gull.position.set(
+        yacht.position.x + Math.cos(angle) * radius,
+        8 + index * 0.8 + Math.sin(time * 0.7 + index) * 1.2,
+        yacht.position.z + Math.sin(angle) * radius,
+      );
+      gull.rotation.set(0, Math.atan2(-Math.sin(angle), Math.cos(angle)), 0.25);
+      const flap = Math.sin(time * 5 + index) * 0.45;
+      (gull.userData.wings as THREE.Group[]).forEach((wing, wingIndex) => {
+        wing.rotation.z = (wingIndex ? 1 : -1) * flap;
+      });
+    });
+
+    rings.forEach((ring) => {
+      if (!ring.visible) return;
+      const state = ring.userData as { age: number; scale: number };
+      state.age += step;
+      ring.scale.setScalar(state.scale * (1 + state.age * 3));
+      (ring.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.8 * (1 - state.age / 1.4));
+      if (state.age > 1.4) ring.visible = false;
+    });
+
+    // No preset buttons or drag state: the reference scene always orbits.
+    orbitGoal.theta += step * 0.03;
+    const smoothing = Math.min(1, step * 3);
+    orbit.theta += (orbitGoal.theta - orbit.theta) * smoothing;
+    orbit.phi += (orbitGoal.phi - orbit.phi) * smoothing;
+    orbit.radius += (orbitGoal.radius - orbit.radius) * smoothing;
+    placeCamera();
+  });
+}
+
+/** Retained reference implementation of the earlier beach study; not dispatched. */
+export function buildSummer(context: WorldContext, night: boolean): void {
   addSky(context, night
     ? [[0, '#120f2d'], [0.56, '#342350'], [1, '#8b5064']]
     : [[0, '#7fc8e6'], [0.54, '#d9f2f4'], [1, '#fff1cd']]);
@@ -5457,6 +5739,10 @@ export function createSceneWorld(key: SceneKey, compact: boolean): SceneWorld {
   const scene = new THREE.Scene();
   const winter = key.startsWith('winter');
   const rainy = key.startsWith('rainy');
+  const blueSea = key === 'summer-day';
+  const auroraNight = key === 'winter-night';
+  const antarcticDay = key === 'winter-day';
+  const desertNight = key === 'summer-night';
   const fogColor = winter
     ? key.endsWith('night')
       ? '#142844'
@@ -5466,29 +5752,36 @@ export function createSceneWorld(key: SceneKey, compact: boolean): SceneWorld {
         ? '#0b1a12'
         : '#a9c9b1'
       : '#9fb6cf';
-  scene.fog = new THREE.Fog(
-    new THREE.Color(fogColor),
-    winter ? 32 : rainy ? 24 : 28,
-    winter ? 150 : rainy ? 96 : 90,
-  );
-  const polarNight = key === 'winter-night';
-  const antarcticDay = key === 'winter-day';
-  const desertNight = key === 'summer-night';
+  if (blueSea) {
+    // The reference uses exponential haze, not the linear fog of the other worlds.
+    scene.fog = new THREE.FogExp2(0xbcdcec, 0.0018);
+  } else if (auroraNight) {
+    // The aurora study fades its 420-unit ice sheet into the same dark teal.
+    scene.fog = new THREE.FogExp2(0x052729, 0.0038);
+  } else {
+    scene.fog = new THREE.Fog(
+      new THREE.Color(fogColor),
+      winter ? 32 : rainy ? 24 : 28,
+      winter ? 150 : rainy ? 96 : 90,
+    );
+  }
   const camera = new THREE.PerspectiveCamera(
-    antarcticDay ? 42 : polarNight ? 50 : desertNight ? 55 : rainy ? 44 : 38,
+    blueSea || auroraNight ? 55 : antarcticDay ? 42 : desertNight ? 55 : rainy ? 44 : 38,
     1,
-    desertNight ? 0.5 : 0.1,
-    desertNight ? 3000 : 240,
+    blueSea || desertNight || auroraNight ? 0.5 : 0.1,
+    blueSea || auroraNight ? 4000 : desertNight ? 3000 : 240,
   );
-  if (polarNight) {
-    camera.position.set(0, 6.5, 16);
-    camera.lookAt(0, 5.5, -28);
+  if (auroraNight) {
+    // Match the study's opening orbit before the first animation frame.
+    scene.background = new THREE.Color(0x030812);
+    auroraNightPlaceCamera(camera, AURORA_NIGHT_START.target.clone(), AURORA_NIGHT_START);
   } else if (rainy) {
     camera.position.set(0, 5.4, 16);
     camera.lookAt(0, 2.8, -14);
-  } else if (key === 'summer-day') {
-    camera.position.set(0, 3.4, 10.5);
-    camera.lookAt(0, 1.5, -3);
+  } else if (blueSea) {
+    // Same opening framing as the reference orbit before its first animation frame.
+    camera.position.set(0, 4 + 70 * Math.cos(1.5), -40 + 70 * Math.sin(1.5));
+    camera.lookAt(0, 4, -40);
   }
 
   const context: WorldContext = {
@@ -5501,21 +5794,32 @@ export function createSceneWorld(key: SceneKey, compact: boolean): SceneWorld {
   context.textures.push(context.glow);
 
   if (antarcticDay) buildWinter(context, false, camera);
-  if (polarNight) buildWinter(context, true, camera);
-  if (key === 'summer-day') buildSummer(context, false);
+  if (blueSea) {
+    // The reference was authored before Three.js colour management. Keeping
+    // its raw colour values preserves the same blues and sunlight; other
+    // scenes are built with the normal managed pipeline immediately after.
+    const managedColors = THREE.ColorManagement.enabled;
+    THREE.ColorManagement.enabled = false;
+    try {
+      buildBlueDayAtSea(context, camera);
+    } finally {
+      THREE.ColorManagement.enabled = managedColors;
+    }
+  }
+  if (auroraNight) {
+    // The aurora study is likewise authored in raw linear values; keep its
+    // shader colours untouched while every other scene stays colour-managed.
+    const managedColors = THREE.ColorManagement.enabled;
+    THREE.ColorManagement.enabled = false;
+    try {
+      buildAntarcticAuroraNight(context, camera);
+    } finally {
+      THREE.ColorManagement.enabled = managedColors;
+    }
+  }
   if (desertNight) buildDesertNight(context, camera);
   if (key === 'rainy-day') buildRainforest(context, false, camera);
   if (key === 'rainy-night') buildRainforest(context, true, camera);
-
-  if (polarNight) {
-    const target = new THREE.Vector3(0, 5.5, -28);
-    context.update.push((time) => {
-      const turn = (Math.PI * 2 * time) / 12;
-      camera.position.x = Math.sin(turn) * 0.8;
-      camera.position.y = 6.5 + Math.sin(turn * 2) * 0.18;
-      camera.lookAt(target);
-    });
-  }
 
   return {
     scene,

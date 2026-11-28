@@ -45,13 +45,36 @@ export const SceneArtwork: React.FC<SceneArtworkProps> = ({
 
     setSupported(true);
     const desertNight = scene.key === 'summer-night';
+    const blueSea = scene.key === 'summer-day';
+    const auroraNight = scene.key === 'winter-night';
     renderer.setPixelRatio(
-      Math.min(window.devicePixelRatio || 1, desertNight ? (compact ? 1.4 : 2) : compact ? 1 : 1.6),
+      Math.min(
+        window.devicePixelRatio || 1,
+        blueSea
+          ? 2
+          : auroraNight
+            ? (compact ? 1 : 1.5)
+            : desertNight
+              ? (compact ? 1.4 : 2)
+              : compact
+                ? 1
+                : 1.6,
+      ),
     );
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = desertNight ? 1.2 : scene.daypart === 'night' ? 1.05 : 1.18;
-    renderer.shadowMap.enabled = !compact;
+    // The blue-sea and aurora studies match their references: linear output,
+    // no tone map, no shadow map. Every other world keeps the existing treatment.
+    renderer.outputColorSpace =
+      blueSea || auroraNight ? THREE.LinearSRGBColorSpace : THREE.SRGBColorSpace;
+    renderer.toneMapping =
+      blueSea || auroraNight ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = blueSea || auroraNight
+      ? 1
+      : desertNight
+        ? 1.2
+        : scene.daypart === 'night'
+          ? 1.05
+          : 1.18;
+    renderer.shadowMap.enabled = !compact && !blueSea && !auroraNight;
     renderer.shadowMap.type = desertNight ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 
     const world = createSceneWorld(scene.key, compact);

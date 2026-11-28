@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import os
+import re
 import sys
 import tempfile
 from typing import Dict, Optional, Tuple
@@ -88,8 +89,10 @@ def _asr_suffix(name: str) -> str:
 
 
 def _asr_model() -> Tuple[str, object]:
-    """Load a tiny CPU speech model lazily so the app starts without it."""
-    model_name = os.environ.get("VIDO_ASR_MODEL", "tiny").strip() or "tiny"
+    """Load a local CPU speech model lazily so the app starts without it."""
+    # base is a large accuracy step over tiny while staying quick on CPU.
+    # Set VIDO_ASR_MODEL=small for the most accurate offline transcription.
+    model_name = os.environ.get("VIDO_ASR_MODEL", "base").strip() or "base"
     cached = _ASR_CACHE.get(model_name)
     if cached is not None:
         return model_name, cached
@@ -203,9 +206,15 @@ def transcribe(body: TranscribeBody):
             temp_path,
             language=(body.language or None),
             beam_size=5,
+            best_of=5,
+            temperature=[0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
+            condition_on_previous_text=False,
             vad_filter=True,
+            initial_prompt="A clear spoken question for a helpful assistant.",
         )
-        text = " ".join(segment.text.strip() for segment in segments).strip()
+        text = re.sub(r"\s+", " ", " ".join(
+            segment.text.strip() for segment in segments
+        )).strip()
         return {
             "text": text,
             "language": getattr(info, "language", None),

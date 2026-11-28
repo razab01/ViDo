@@ -1,0 +1,425 @@
+/* ML Lab: editorial glass surfaces that follow the seasonal scene tokens.
+   No scene images or GPU work are introduced here; the WebGL backdrop stays
+   the only source of motion behind the page. */
+
+.vdb-workspace .vdb-view > div.vdb-ml-lab {
+  position: relative;
+  max-width: 1440px;
+  padding: 28px 30px 48px;
+}
+
+.vdb-ml-lab {
+  --ml-glass: rgba(255, 255, 255, 0.28);
+  --ml-glass-strong: rgba(255, 255, 255, 0.3);
+  --ml-glass-border: rgba(255, 255, 255, 0.42);
+  --ml-accent-glass: rgba(47, 111, 159, 0.16);
+  --ml-blur: 8px;
+  --ml-shadow: 0 18px 50px rgba(23, 35, 58, 0.14);
+  color: var(--ink);
+}
+
+:root[data-theme='seasonal'] .vdb-ml-lab {
+  --ml-glass: var(--season-glass-strong);
+  --ml-glass-strong: var(--season-glass-strong);
+  --ml-glass-border: var(--season-glass-border);
+  --ml-accent-glass: var(--season-accent-glass);
+  --ml-shadow: 0 20px 60px rgba(18, 38, 64, 0.16);
+}
+
+/* Night scenes keep the same glass language with a softer shadow and no rail
+   changes; the global night rail selectors in theme.css remain authoritative. */
+:root[data-theme='seasonal'][data-scene$='-night'] .vdb-ml-lab {
+  --ml-glass: var(--season-glass-strong);
+  --ml-glass-strong: var(--season-glass-strong);
+  --ml-glass-border: var(--season-glass-border);
+  --ml-accent-glass: var(--season-accent-glass);
+  --ml-shadow: 0 26px 80px rgba(0, 0, 0, 0.36);
+}
+
+/* Hero ------------------------------------------------------------------- */
+
+.vdb-ml-lab .vdb-ml-hero {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  overflow: hidden;
+  padding: 28px 30px;
+  border: 1px solid var(--ml-glass-border);
+  border-radius: 28px;
+  background:
+    radial-gradient(circle at 88% -30%, var(--ml-accent-glass), transparent 42%),
+    linear-gradient(135deg, var(--ml-glass-strong), var(--ml-glass));
+  box-shadow: var(--ml-shadow);
+  backdrop-filter: blur(var(--ml-blur));
+  -webkit-backdrop-filter: blur(var(--ml-blur));
+}
+
+.vdb-ml-lab .vdb-ml-hero::before {
+  content: '';
+  position: absolute;
+  top: -190px;
+  right: -110px;
+  width: 360px;
+  height: 360px;
+  border: 1px solid var(--ml-glass-border);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 34px rgba(255, 255, 255, 0.05),
+    0 0 0 68px rgba(255, 255, 255, 0.035);
+  pointer-events: none;
+}
+
+.vdb-ml-lab .vdb-ml-hero::after {
+  content: '';
+  position: absolute;
+  right: -12%;
+  bottom: -120px;
+  width: 52%;
+  height: 220px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, var(--ml-accent-glass), transparent 70%);
+  pointer-events: none;
+}
+
+.vdb-ml-lab .vdb-ml-hero-main,
+.vdb-ml-lab .vdb-ml-hero-actions {
+  position: relative;
+  z-index: 1;
+}
+
+.vdb-ml-lab .vdb-ml-hero-main {
+  flex: 1 1 520px;
+}
+
+.vdb-ml-lab .vdb-ml-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.vdb-ml-lab .vdb-ml-kicker-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 4px var(--ml-accent-glass);
+}
+
+.vdb-ml-lab .vdb-ml-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.vdb-ml-lab .vdb-ml-hero h1 {
+  margin: 0;
+  font-size: clamp(28px, 3vw, 40px);
+  line-height: 1.08;
+  letter-spacing: -0.045em;
+}
+
+.vdb-ml-lab .vdb-ml-hero p {
+  margin: 12px 0 0;
+}
+
+.vdb-ml-lab .vdb-ml-hero-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.vdb-ml-lab .vdb-ml-hero-strip span {
+  padding: 6px 11px;
+  border: 1px solid var(--ml-glass-border);
+  border-radius: 999px;
+  background: var(--ml-glass);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.vdb-ml-lab .vdb-ml-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 9px;
+}
+
+.vdb-ml-lab .vdb-ml-hero-actions button,
+.vdb-ml-lab .vdb-ml-upload {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.vdb-ml-lab .vdb-ml-upload {
+  border: 1px solid transparent;
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 8px 22px var(--ml-accent-glass);
+}
+
+.vdb-ml-lab .vdb-ml-upload:hover {
+  opacity: 0.9;
+}
+
+/* Status and cards ------------------------------------------------------- */
+
+.vdb-ml-lab .vdb-ml-status,
+.vdb-ml-lab .vdb-ml-alert {
+  border: 1px solid var(--ml-glass-border);
+  border-radius: 14px;
+  background: var(--ml-glass);
+  backdrop-filter: blur(var(--ml-blur));
+  -webkit-backdrop-filter: blur(var(--ml-blur));
+}
+
+.vdb-ml-lab .vdb-ml-alert {
+  border-color: rgba(163, 66, 75, 0.3);
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.vdb-ml-lab .vdb-ml-card {
+  border: 1px solid var(--ml-glass-border);
+  border-radius: 20px;
+  background: var(--ml-glass);
+  box-shadow: var(--ml-shadow);
+  backdrop-filter: blur(var(--ml-blur));
+  -webkit-backdrop-filter: blur(var(--ml-blur));
+}
+
+.vdb-ml-lab .vdb-ml-card h1,
+.vdb-ml-lab .vdb-ml-card h2,
+.vdb-ml-lab .vdb-ml-card h3 {
+  color: var(--ink);
+}
+
+.vdb-ml-lab .vdb-ml-card select,
+.vdb-ml-lab .vdb-ml-card input:not([type='range']),
+.vdb-ml-lab .vdb-ml-card textarea {
+  border-color: var(--ml-glass-border);
+  background: var(--ml-glass-strong);
+  color: var(--ink);
+}
+
+.vdb-ml-lab .vdb-ml-empty-inner {
+  padding: 44px 16px;
+  border: 1px dashed var(--ml-glass-border);
+  border-radius: 16px;
+  text-align: center;
+  background: radial-gradient(circle at 50% 0%, var(--ml-accent-glass), transparent 58%);
+}
+
+/* Model score grid ------------------------------------------------------- */
+
+.vdb-ml-lab .vdb-ml-overview-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.vdb-ml-lab .vdb-ml-best {
+  text-align: right;
+}
+
+.vdb-ml-lab .vdb-ml-best-value {
+  color: var(--accent);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.05em;
+}
+
+.vdb-ml-lab .vdb-ml-scores {
+  margin-top: 22px;
+}
+
+.vdb-ml-lab .vdb-ml-section-label {
+  margin-bottom: 10px;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.vdb-ml-lab .vdb-ml-score-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(184px, 1fr));
+  gap: 10px;
+}
+
+.vdb-ml-lab .vdb-ml-score {
+  position: relative;
+  overflow: hidden;
+  min-height: 112px;
+  padding: 12px 13px 15px;
+  border: 1px solid var(--ml-glass-border);
+  border-radius: 16px;
+  background: linear-gradient(155deg, var(--ml-glass-strong), var(--ml-glass));
+}
+
+.vdb-ml-lab .vdb-ml-score--best {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--ml-accent-glass);
+}
+
+.vdb-ml-lab .vdb-ml-score-rank {
+  color: var(--faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.vdb-ml-lab .vdb-ml-score-name {
+  min-height: 34px;
+  margin-top: 9px;
+  font-size: 12px;
+  font-weight: 750;
+  line-height: 1.35;
+}
+
+.vdb-ml-lab .vdb-ml-score-values {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.vdb-ml-lab .vdb-ml-score-values strong {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 19px;
+  line-height: 1;
+}
+
+.vdb-ml-lab .vdb-ml-score-values span {
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.vdb-ml-lab .vdb-ml-score-bar {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  background: var(--accent);
+  transform-origin: left center;
+}
+
+.vdb-ml-lab .vdb-ml-stat {
+  border-color: var(--ml-glass-border) !important;
+  background: var(--ml-glass) !important;
+  border-radius: 12px;
+}
+
+/* Probability and suggestion surfaces ----------------------------------- */
+
+.vdb-ml-lab .vdb-ml-field {
+  padding: 10px 12px;
+  border: 1px solid var(--ml-glass-border);
+  border-radius: 12px;
+  background: var(--ml-glass);
+}
+
+.vdb-ml-lab .vdb-ml-field select,
+.vdb-ml-lab .vdb-ml-field input {
+  margin-top: 6px;
+}
+
+.vdb-ml-lab .vdb-ml-probability-result {
+  border: 1px solid var(--ml-glass-border);
+  border-radius: 16px;
+  background:
+    radial-gradient(circle at 100% 0%, var(--ml-accent-glass), transparent 52%),
+    var(--ml-glass);
+}
+
+.vdb-ml-lab .vdb-ml-probability-value {
+  color: var(--accent);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
+
+.vdb-ml-lab .vdb-ml-suggestions .grid > div {
+  border-color: var(--ml-glass-border);
+  border-radius: 14px;
+  background: var(--ml-glass);
+}
+
+@media (max-width: 760px) {
+  .vdb-workspace .vdb-view > div.vdb-ml-lab {
+    padding: 18px 16px 36px;
+  }
+
+  .vdb-ml-lab .vdb-ml-hero {
+    padding: 22px 20px;
+    border-radius: 22px;
+  }
+
+  .vdb-ml-lab .vdb-ml-hero-actions {
+    justify-content: flex-start;
+  }
+
+  .vdb-ml-lab .vdb-ml-best {
+    text-align: left;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes vdb-ml-hero-orbit {
+    0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+    50% { transform: translate3d(-16px, 12px, 0) rotate(14deg); }
+  }
+
+  .vdb-ml-lab .vdb-ml-hero::before {
+    animation: vdb-ml-hero-orbit 22s ease-in-out infinite;
+  }
+
+  .vdb-ml-lab .vdb-ml-score {
+    transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+  }
+
+  .vdb-ml-lab .vdb-ml-score:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 14px 28px var(--ml-shadow);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vdb-ml-lab *,
+  .vdb-ml-lab *::before,
+  .vdb-ml-lab *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

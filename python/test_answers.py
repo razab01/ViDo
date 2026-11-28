@@ -1150,7 +1150,7 @@ class PlanBookingTests(unittest.TestCase):
         self.assertTrue(booking["tasks"][0]["dueDate"])
         self.assertFalse(booking["tasks"][0]["title"])
         self.assertEqual(booking["pending"]["field"], "title")
-        self.assertEqual(result["answer"], "What should I call this task?")
+        self.assertIn("What should I call this task", result["answer"])
         for badge in ("Python", "Local", "Wikipedia", "arXiv", "source:", "Meeting Plans Handbook"):
             self.assertNotIn(badge, result["answer"])
 
@@ -1188,6 +1188,57 @@ class PlanBookingTests(unittest.TestCase):
         self.assertEqual(task["title"], "morning walk")
         self.assertEqual(task["dueDate"], (date.today() + timedelta(days=1)).isoformat())
         self.assertEqual(task["dueTime"], "04:00")
+
+    def test_spoken_plan_booking_keeps_title_and_time_open(self):
+        first = plan_booking.plan(
+            "I wanted to book a plan for tomorrow.", now=date(2026, 11, 28)
+        )
+        self.assertIsNotNone(first)
+        self.assertNotIn("actions", first.as_response())
+        self.assertEqual(first.booking["tasks"][0]["title"], "")
+        self.assertEqual(first.booking["tasks"][0]["dueDate"], "2026-11-29")
+        self.assertEqual(first.booking["pending"]["field"], "title")
+        self.assertIn("what time", first.answer.lower())
+        self.assertNotIn(".", first.booking["tasks"][0]["title"])
+
+        second = plan_booking.plan(
+            "Okay, but I wanted to book at 6 a.m. as Morning Walk.",
+            booking=first.booking,
+            now=date(2026, 11, 28),
+        )
+        self.assertIsNotNone(second)
+        self.assertNotIn("booking", second.as_response())
+        actions = second.as_response()["actions"]
+        self.assertEqual(actions["type"], "book_plans")
+        self.assertEqual(len(actions["tasks"]), 1)
+        task = actions["tasks"][0]
+        self.assertEqual(task["title"], "Morning Walk")
+        self.assertEqual(task["dueDate"], "2026-11-29")
+        self.assertEqual(task["dueTime"], "06:00")
+        self.assertNotIn("_needsTime", task)
+
+    def test_spoken_booking_follow_up_does_not_fall_back_to_dataset(self):
+        first = graph_rag.answer_with_booking(
+            "I wanted to book a plan for tomorrow.", [], []
+        )
+        self.assertIn("booking", first)
+        self.assertNotIn("actions", first)
+        self.assertNotIn("closest records", first["answer"])
+
+        second = graph_rag.answer_with_booking(
+            "Okay, but I wanted to book at 6 a.m. as Morning Walk.",
+            [],
+            [],
+            booking=first["booking"],
+        )
+        self.assertNotIn("booking", second)
+        self.assertEqual(second["actions"]["type"], "book_plans")
+        task = second["actions"]["tasks"][0]
+        self.assertEqual(task["title"], "Morning Walk")
+        self.assertEqual(task["dueTime"], "06:00")
+        self.assertNotIn("closest records", second["answer"])
+        for badge in ("Python", "Local", "Wikipedia", "arXiv", "source:"):
+            self.assertNotIn(badge, second["answer"])
 
     def test_book_a_plan_without_details_asks_for_the_plan(self):
         result = graph_rag.answer_with_booking("book a plan", [], [])
