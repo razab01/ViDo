@@ -323,6 +323,18 @@ def _content_tokens(value: Any) -> set[str]:
     }
 
 
+# An encyclopedia article is useful only when it describes a rule, process or
+# document. A film, song or biography with the same title must not become the
+# "how to finish" guidance for a personal task.
+_PROCEDURAL_EVIDENCE = re.compile(
+    r"\b(?:apply|application|approve|authority|checklist|complete|deadline|document|"
+    r"file|form|guideline|inspection|issue[sd]?|law|licen[cs]e|permit|policy|"
+    r"procedure|process|registr(?:ation|ed)?|register|renew(?:al|ed)?|require(?:d|ment|ments)?|"
+    r"review(?:s|ed)?|rule|rules|specification|specifications|step|steps|submit|verify)\b",
+    re.I,
+)
+
+
 def _context_tokens(task: dict) -> set[str]:
     return _content_tokens(
         " ".join(
@@ -339,11 +351,16 @@ def _relevant_context(text: str, topic: str, task: dict, source_title: str = "")
     """Keep evidence only when it clearly belongs to this task."""
 
     haystack = f"{source_title} {text}".lower()
-    if topic and topic.lower() in haystack:
-        return True
+    if not _PROCEDURAL_EVIDENCE.search(haystack):
+        return False
+    # A title match alone is not enough: "Morning Walk" the film must not
+    # become guidance for a "Morning walk" errand. Require real task words in
+    # the article body and a process/rule cue, allowing simple plurals.
     tokens = _context_tokens(task)
     overlap = {
-        token for token in tokens if re.search(rf"\b{re.escape(token)}\b", haystack)
+        token
+        for token in tokens
+        if re.search(rf"\b{re.escape(token)}(?:s|es)?\b", haystack)
     }
     return len(overlap) >= 2
 

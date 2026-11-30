@@ -513,10 +513,16 @@ export function buildTaskFromDraft(draft: TaskDraft, now: Date = new Date()): Sa
   });
 }
 
-const confirmationMessage = (task: SampleTask): string => {
+const confirmationMessage = (task: SampleTask, showDueTime = false): string => {
   const parts = [`Done — I created the task "${task.title}"`];
   if (task.startDate) parts.push(`starting ${task.startDate}`);
-  parts.push(`due ${task.dueDate}${task.dueTime ? ` at ${task.dueTime}` : ''}`);
+  // The end-of-day time is an internal default. Only mention a time when the
+  // person actually supplied one; they were never asked for it.
+  if (showDueTime && task.dueTime) {
+    parts.push(`due ${task.dueDate} at ${task.dueTime}`);
+  } else {
+    parts.push(`due ${task.dueDate}`);
+  }
   if (task.flowchart) parts.push(`with a ${task.flowchart.nodes.length}-step flowchart`);
   return `${parts.join(', ')}.`;
 };
@@ -529,11 +535,12 @@ const continueDraft = (draft: TaskDraft, now: Date): TaskDraftResponse => {
   }
 
   try {
+    const hasExplicitDueTime = Boolean(draft.dueTime);
     const task = buildTaskFromDraft(draft, now);
     return {
       handled: true,
       draft: null,
-      reply: confirmationMessage(task),
+      reply: confirmationMessage(task, hasExplicitDueTime),
       task,
       flowchart: task.flowchart,
     };

@@ -94,6 +94,23 @@ describe('conversational task creation', () => {
     );
   });
 
+  it('does not mention the default end-of-day time when only a date was given', () => {
+    const first = handleTaskDraftMessage('hey add a new task', null, NOW);
+    expect(first.reply).toMatch(/what should i call/i);
+
+    const titled = handleTaskDraftMessage('Morning walk', first.draft, NOW);
+    expect(titled.reply).toMatch(/what due date/i);
+
+    const dated = handleTaskDraftMessage('tomorrow', titled.draft, NOW);
+    expect(dated.reply).toMatch(/flowchart/i);
+
+    const final = handleTaskDraftMessage('no', dated.draft, NOW);
+    expect(final.reply).toMatch(/done/i);
+    expect(final.reply).toMatch(/due 2026-11-25/);
+    expect(final.reply).not.toMatch(/at \d{2}:\d{2}/);
+    expect(final.task?.dueTime).toBe('23:59');
+  });
+
   it('collects flowchart steps interactively and attaches them to the task', () => {
     const first = handleTaskDraftMessage('create a flowchart for Launch plan', null, NOW);
     expect(first.reply).toMatch(/flowchart steps/i);

@@ -2159,6 +2159,35 @@ class TaskGuidanceTests(unittest.TestCase):
         self.assertNotIn("Context:", answer)
         self.assertNotIn("screenplay", answer)
 
+    def test_task_guidance_ignores_a_matching_but_unrelated_article(self):
+        tasks = [
+            {
+                "id": "t3",
+                "title": "Morning walk",
+                "description": "Go for a short walk and stretch afterwards.",
+                "state": "active",
+            }
+        ]
+        evidence = wikipedia.Evidence(
+            "Morning walk",
+            "Morning Walk (film)",
+            (
+                "Morning Walk is an Indian Hindi-language film directed by Arup Dutta "
+                "featuring Anupam Kher. It was released in India on 10 July 2009."
+            ),
+            ("morning", "walk"),
+            True,
+        )
+        with patch.object(task_guidance.wikipedia, "evidence", return_value=evidence):
+            answer = task_guidance.answer("ok how to do that", tasks, date(2030, 12, 1))
+
+        self.assertIsNotNone(answer)
+        self.assertIn("Morning walk", answer)
+        self.assertIn("Go for a short walk", answer)
+        self.assertNotIn("film", answer.lower())
+        self.assertNotIn("Anupam Kher", answer)
+        self.assertNotIn("handled as follows", answer)
+
     def test_completion_help_follows_the_location_the_person_states(self):
         task = {
             "id": "t2",
