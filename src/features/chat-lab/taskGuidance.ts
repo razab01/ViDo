@@ -228,6 +228,62 @@ export interface ChatHistoryTurnLike {
   answer: string;
 }
 
+/** Places Converse can use when interpreting local rules and procedures. */
+const LOCATION_ALIASES: Record<string, string[]> = {
+  India: ['india', 'indian'],
+  'United States': ['united states', 'u.s.a.', 'usa', 'u.s.', 'us', 'america', 'american'],
+  'United Kingdom': ['united kingdom', 'u.k.', 'uk', 'britain', 'british', 'england'],
+  Canada: ['canada', 'canadian'],
+  Australia: ['australia', 'australian'],
+  Germany: ['germany', 'german'],
+  France: ['france', 'french'],
+  Spain: ['spain', 'spanish'],
+  Japan: ['japan', 'japanese'],
+  China: ['china', 'chinese'],
+  Brazil: ['brazil', 'brazilian'],
+  Pakistan: ['pakistan', 'pakistani'],
+  Bangladesh: ['bangladesh', 'bangladeshi'],
+  Nepal: ['nepal', 'nepali'],
+  'Sri Lanka': ['sri lanka', 'sri lankan'],
+  Singapore: ['singapore', 'singaporean'],
+  'South Africa': ['south africa', 'south african'],
+  Nigeria: ['nigeria', 'nigerian'],
+};
+
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const detectUserLocation = (text: string): string | null => {
+  const lower = clean(text).toLowerCase();
+  for (const [location, aliases] of Object.entries(LOCATION_ALIASES)) {
+    for (const alias of [...aliases].sort((a, b) => b.length - a.length)) {
+      const place = `(?<!\\w)${escapeRegExp(alias)}(?!\\w)`;
+      const stated =
+        new RegExp(`(?:from|in|based\\s+in|living\\s+in|located\\s+in|here\\s+in)\\s+(?:the\\s+)?${place}`, 'i').test(
+          lower
+        ) || new RegExp(`^\\s*(?:for\\s+)?${place}`, 'i').test(lower);
+      if (stated) return location;
+    }
+  }
+  return null;
+};
+
+/**
+ * Use the location in this turn, or the latest one stated earlier in the
+ * thread. This lets "tell me how to do it" still follow "I am from India".
+ */
+export const rememberUserLocation = (
+  question: string,
+  history: ChatHistoryTurnLike[]
+): string | null => {
+  const current = detectUserLocation(question);
+  if (current) return current;
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const location = detectUserLocation(history[index]?.question ?? '');
+    if (location) return location;
+  }
+  return null;
+};
+
 /** A deterministic task edit parsed from conversational wording. */
 export interface TaskMutation {
   task: SampleTask | null;

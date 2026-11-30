@@ -35,6 +35,7 @@ import {
 import {
   buildTaskContext,
   findTaskMutation,
+  rememberUserLocation,
   resolveTaskReferenceQuestion,
   wantsTaskGuidance,
 } from './taskGuidance';
@@ -300,6 +301,7 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
     }
 
     const history = turnsFrom(messages);
+    const userLocation = rememberUserLocation(question, history);
     const pronounResolved = resolveQuestion(question, history);
     // The workspace owns the live task records. Send a compact snapshot so a
     // "what's the update" or "how do I finish it" question can be grounded in
@@ -494,6 +496,7 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
                 : [],
               booking: currentThread.booking ?? null,
               tasks: taskContext,
+              ...(userLocation ? { location: userLocation } : {}),
             },
             (result) => {
               pythonResultRef.current = result;

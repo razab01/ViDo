@@ -481,6 +481,7 @@ def answer(
     tasks: Optional[Sequence[dict]] = None,
     evidence_callback: Optional[EvidenceCallback] = None,
     arxiv_evidence_callback: Optional[ArxivEvidenceCallback] = None,
+    location: Optional[str] = None,
 ) -> str:
     raw_question = str(question or "").strip()
 
@@ -498,7 +499,7 @@ def answer(
 
     # The workspace task records are first-class chat context. Status reads and
     # "how do I finish this" guidance must beat dataset and encyclopedia routes.
-    task_text = task_guidance.answer(question, tasks)
+    task_text = task_guidance.answer(question, tasks, location=location)
     if task_text:
         return task_text
 
@@ -709,6 +710,7 @@ def answer_with_booking(
     tasks: Optional[Sequence[dict]] = None,
     evidence_callback: Optional[EvidenceCallback] = None,
     arxiv_evidence_callback: Optional[ArxivEvidenceCallback] = None,
+    location: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Graph-RAG answer with an optional structured plan-booking action.
 
@@ -732,5 +734,6 @@ def answer_with_booking(
         tasks,
         evidence_callback,
         arxiv_evidence_callback,
+        location,
     )
     return {"answer": text}

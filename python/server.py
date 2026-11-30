@@ -65,6 +65,7 @@ class AnswerBody(BaseModel):
     documents: list = []
     booking: Optional[dict] = None
     tasks: list = []
+    location: str = ""
 
 
 class DocumentBody(BaseModel):
@@ -229,6 +230,7 @@ def answer(body: AnswerBody):
             body.documents,
             body.booking,
             body.tasks,
+            location=body.location or None,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

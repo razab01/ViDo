@@ -2053,7 +2053,7 @@ class TaskGuidanceTests(unittest.TestCase):
         for index in range(1, 10):
             self.assertIn(f"{index}. “Task {index}” — active", answer)
 
-    def test_completion_help_uses_task_steps_and_internal_evidence(self):
+    def test_completion_help_leads_with_current_web_evidence(self):
         tasks = [
             {
                 **self.TASKS[0],
@@ -2068,11 +2068,7 @@ class TaskGuidanceTests(unittest.TestCase):
             ("reviews", "specifications"),
             True,
         )
-        with patch.object(
-            task_guidance.concept_graph,
-            "answer",
-            return_value="A technical specification defines scope and acceptance criteria.",
-        ), patch.object(task_guidance.wikipedia, "evidence", return_value=evidence):
+        with patch.object(task_guidance.wikipedia, "evidence", return_value=evidence):
             answer = task_guidance.answer(
                 "how can I complete the Draft technical specification task?",
                 tasks,
@@ -2083,8 +2079,8 @@ class TaskGuidanceTests(unittest.TestCase):
         self.assertIn("Draft technical specification", answer)
         self.assertIn("Write the outline", answer)
         self.assertIn("Review the outline", answer)
-        self.assertIn("scope and acceptance criteria", answer.lower())
         self.assertIn("peer reviews", answer.lower())
+        self.assertLess(answer.lower().index("peer reviews"), answer.lower().index("write the outline"))
         for badge in ("Python", "Local", "Engine", "Source:", "Wikipedia", "arXiv"):
             self.assertNotIn(badge, answer)
 
@@ -2096,9 +2092,7 @@ class TaskGuidanceTests(unittest.TestCase):
             ("spec",),
             True,
         )
-        with patch.object(task_guidance.concept_graph, "answer", return_value=None), patch.object(
-            task_guidance.wikipedia, "evidence", return_value=evidence
-        ):
+        with patch.object(task_guidance.wikipedia, "evidence", return_value=evidence):
             answer = task_guidance.answer(
                 "how do I finish Draft spec?", self.TASKS, date(2030, 12, 1)
             )
@@ -2138,7 +2132,6 @@ class TaskGuidanceTests(unittest.TestCase):
             return [illinois]
 
         with (
-            patch.object(task_guidance.concept_graph, "answer", return_value=None),
             patch.object(task_guidance.wikipedia, "_search", side_effect=search),
             patch.object(task_guidance.wikipedia, "_hf_tokens", side_effect=evaluation._regex_tokens),
         ):
@@ -2157,8 +2150,37 @@ class TaskGuidanceTests(unittest.TestCase):
         for badge in ("Wikipedia", "arXiv", "Python", "Local", "Source:"):
             self.assertNotIn(badge, answer)
 
+    def test_remembered_location_is_used_without_repeating_the_place(self):
+        task = {
+            "id": "t2",
+            "title": "Submit Vehicle Registration Renewal",
+            "description": "Complete online renewal form and verify proof of emissions inspection.",
+            "state": "active",
+        }
+        evidence = wikipedia.Evidence(
+            "Submit Vehicle Registration Renewal",
+            "Vehicle registration in India",
+            "In India, vehicle registration is handled by a Regional Transport Office (RTO).",
+            ("india", "registration", "vehicle"),
+            True,
+        )
+        with patch.object(
+            task_guidance.wikipedia, "evidence", return_value=evidence
+        ) as lookup:
+            answer = task_guidance.answer(
+                "how do I finish Submit Vehicle Registration Renewal",
+                [task],
+                date(2030, 12, 1),
+                location="India",
+            )
+
+        self.assertIsNotNone(answer)
+        self.assertIn("For India", answer)
+        self.assertIn("Regional Transport Office", answer)
+        self.assertEqual(lookup.call_args.kwargs["location"], "India")
+
     def test_completion_help_still_works_when_lookups_fail(self):
-        with patch.object(task_guidance.concept_graph, "answer", return_value=None), patch.object(
+        with patch.object(
             task_guidance.wikipedia, "evidence", side_effect=RuntimeError("offline")
         ):
             answer = task_guidance.answer(

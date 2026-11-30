@@ -5,6 +5,7 @@ import {
   buildTaskContext,
   findTaskMutation,
   localTaskGuidanceAnswer,
+  rememberUserLocation,
   resolveTaskReferenceQuestion,
   selectTaskForQuestion,
   serializeTask,
@@ -193,5 +194,17 @@ describe('taskGuidance', () => {
     expect(resolveTaskReferenceQuestion('how do I finish it?', history, [task])).toContain(
       'Draft spec'
     );
+  });
+
+  it('remembers a stated location for later completion follow-ups', () => {
+    const history = [
+      {
+        question: 'I am from India so how do I do this?',
+        answer: 'Tell me which task you mean.',
+      },
+    ];
+    expect(rememberUserLocation('I am from India so how do it', [])).toBe('India');
+    expect(rememberUserLocation('tell me how to do it', history)).toBe('India');
+    expect(rememberUserLocation('tell me how to do it', [])).toBeNull();
   });
 });

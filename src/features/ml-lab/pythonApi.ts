@@ -243,6 +243,8 @@ export interface PythonAnswerInput {
   documents?: PythonDocumentInput[];
   booking?: PythonBookingState | null;
   tasks?: PythonTaskInput[];
+  /** Location stated earlier in the thread, used for local rules and law lookup. */
+  location?: string;
 }
 
 interface PythonAnswerResponse {

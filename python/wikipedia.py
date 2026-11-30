@@ -286,13 +286,21 @@ def _search(topic: str, limit: int = 10) -> List[dict]:
     return candidates
 
 
-def _best_extract(question: str, topic: str, candidates: Sequence[dict]) -> Optional[str]:
+def _best_extract(
+    question: str,
+    topic: str,
+    candidates: Sequence[dict],
+    location: Optional[str] = None,
+    search_topic: Optional[str] = None,
+) -> Optional[str]:
     topic_key = _normalize_title(topic)
     preferred_key = _normalize_title(TOPIC_ALIASES.get(topic_key, ""))
     query_tokens = set(_hf_tokens(question)) | set(_hf_tokens(topic))
+    if search_topic:
+        query_tokens |= set(_hf_tokens(search_topic))
     if not query_tokens:
         return None
-    location = detect_location(question)
+    location = location or detect_location(question)
 
     # When Wikipedia has the exact article, it beats shorter parenthetical
     # pages such as "Photosynthesis (board game)". Disambiguation pages were
@@ -365,10 +373,12 @@ def _trim(text: str) -> str:
     return text[:700].rstrip() + "…"
 
 
-def _search_topics(question: str, topic: str) -> List[str]:
+def _search_topics(
+    question: str, topic: str, location: Optional[str] = None
+) -> List[str]:
     """Try the best-known article first, then the literal topic and role rephrasings."""
     preferred = TOPIC_ALIASES.get(_normalize_title(topic), topic)
-    location = detect_location(question)
+    location = location or detect_location(question)
     topics: List[str] = []
 
     if location:
@@ -383,8 +393,8 @@ def _search_topics(question: str, topic: str) -> List[str]:
         )
         core = _normalize_title(core)
         if len(core) >= 3:
-            topics.extend([f"{core} in {location}", f"{core} {location}"])
-        topics.extend([f"{topic} in {location}", f"{topic} {location}"])
+            topics.extend([f"{core} rules in {location}", f"{core} in {location}"])
+        topics.extend([f"{topic} in {location}"])
 
     topics.append(preferred)
     if preferred != topic and topic not in topics:
@@ -402,9 +412,11 @@ def _search_topics(question: str, topic: str) -> List[str]:
     return [value for index, value in enumerate(topics) if value and value not in topics[:index]]
 
 
-def _evidence_for_topic(question: str, topic: str) -> Tuple[Optional[str], Optional[str]]:
-    location = detect_location(question)
-    for candidate_topic in _search_topics(question, topic):
+def _evidence_for_topic(
+    question: str, topic: str, location: Optional[str] = None
+) -> Tuple[Optional[str], Optional[str]]:
+    location = location or detect_location(question)
+    for candidate_topic in _search_topics(question, topic, location):
         candidates = _search(candidate_topic)
         if location:
             candidates = [
@@ -414,7 +426,9 @@ def _evidence_for_topic(question: str, topic: str) -> Tuple[Optional[str], Optio
                     location, f"{item.get('title') or ''} {(item.get('extract') or '')[:500]}"
                 )
             ]
-        extract = _best_extract(question, topic, candidates)
+        extract = _best_extract(
+            question, topic, candidates, location=location, search_topic=candidate_topic
+        )
         if extract:
             title = next(
                 (str(item.get("title") or "") for item in candidates if item.get("extract") == extract),
@@ -438,7 +452,12 @@ def answer(question: str) -> Optional[str]:
     return CACHE[key] or None
 
 
-def evidence(question: str, answer_text: Optional[str] = None, topic: Optional[str] = None) -> Evidence:
+def evidence(
+    question: str,
+    answer_text: Optional[str] = None,
+    topic: Optional[str] = None,
+    location: Optional[str] = None,
+) -> Evidence:
     """Check Wikipedia support for a locally answered question.
 
     This is used by the evaluation sweep and by optional callbacks in the answer
@@ -448,7 +467,7 @@ def evidence(question: str, answer_text: Optional[str] = None, topic: Optional[s
     if len(subject) < 3 or len(subject.split()) > 8:
         return Evidence(subject, None, None, (), False)
 
-    title, extract = _evidence_for_topic(question, subject)
+    title, extract = _evidence_for_topic(question, subject, location)
     if not extract:
         return Evidence(subject, title, None, (), False)
 

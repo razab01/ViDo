@@ -16,7 +16,6 @@ import re
 from datetime import date
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-import concept_graph
 import wikipedia
 
 # A booking instruction is a write request, never a task-status read.
@@ -383,58 +382,63 @@ def _steps_from_task(task: dict) -> List[str]:
     return steps[:5]
 
 
-def completion_answer(question: str, task: dict) -> str:
-    """Give practical next steps, enriched by internal graph and web evidence."""
+def completion_answer(question: str, task: dict, location: Optional[str] = None) -> str:
+    """Give practical next steps grounded in current location-aware evidence."""
 
     title = _clean_text(task.get("title"))
     if task.get("state") == "completed":
         return f"“{title}” is already marked complete. You can revisit it whenever you want."
 
     steps = _steps_from_task(task)
-    parts = [f"To finish “{title}”:"]
-    parts.extend(f"{index}) {step}." for index, step in enumerate(steps, 1))
-
+    checklist = " ".join(f"{index}) {step}." for index, step in enumerate(steps, 1))
     notes = [note for note in list(task.get("checkpointNotes") or []) if note]
-    if notes:
-        parts.append(f"You have already noted: {notes[-1]}.")
+    resolved_location = wikipedia.detect_location(question) or _clean_text(location) or None
 
+    # Completion help is dynamic by design. The workspace supplies the task and
+    # its checklist, but the rule/procedure wording always comes from a current
+    # encyclopedia lookup. Local concept cards never answer a "how do I finish
+    # this" question, especially once the person has named their location.
     topic = _topic_from_task(task)
-    location = wikipedia.detect_location(question)
-    context_lines: List[str] = []
+    evidence_text = ""
     if topic:
         try:
-            graph_text = concept_graph.answer(f"What is {topic}?")
-        except Exception:
-            graph_text = None
-        graph_context = _clean_context(graph_text)
-        if (
-            graph_context
-            and _relevant_context(graph_context, topic, task)
-            and _location_compatible(location, graph_context)
-        ):
-            context_lines.append(graph_context)
-
-        try:
-            evidence = wikipedia.evidence(question, " ".join(steps), topic=topic)
+            evidence = wikipedia.evidence(
+                question,
+                " ".join(steps),
+                topic=topic,
+                location=resolved_location,
+            )
         except Exception:
             evidence = None
         if evidence and evidence.supported and evidence.extract:
-            web_context = _clean_context(evidence.extract)
-            source_text = f"{_clean_text(evidence.title)} {web_context}"
+            candidate = _clean_context(evidence.extract)
             if (
-                web_context
+                candidate
                 and _relevant_context(
-                    web_context, topic, task, _clean_text(evidence.title)
+                    candidate, topic, task, _clean_text(evidence.title)
                 )
-                and _location_compatible(location, source_text)
-                and web_context.lower() not in {
-                    item.lower() for item in context_lines
-                }
+                and _location_compatible(
+                    resolved_location, f"{_clean_text(evidence.title)} {candidate}"
+                )
             ):
-                context_lines.append(web_context)
+                evidence_text = candidate
 
-    if context_lines:
-        parts.append(f"Context: {' '.join(context_lines[:2])}")
+    if evidence_text:
+        lead = (
+            f"For {resolved_location}, " if resolved_location else "Here is what applies to "
+        )
+        parts = [f"{lead}“{title}” is handled as follows: {evidence_text}"]
+        if checklist:
+            parts.append(f"Your task checklist: {checklist}")
+        if notes:
+            parts.append(f"You have already noted: {notes[-1]}.")
+        return " ".join(parts)
+
+    parts = [f"To finish “{title}”:"]
+    if checklist:
+        parts.append(checklist)
+    if notes:
+        parts.append(f"You have already noted: {notes[-1]}.")
     return " ".join(parts)
 
 
@@ -442,6 +446,7 @@ def answer(
     question: str,
     tasks: Optional[Sequence[dict]] = None,
     reference_date: Optional[date] = None,
+    location: Optional[str] = None,
 ) -> Optional[str]:
     """Return a task-grounded Converse reply, or None when this layer declines."""
 
@@ -452,7 +457,7 @@ def answer(
     selected = select_task(question, normalised)
     if _HELP.search(str(question or "")):
         if selected:
-            return completion_answer(question, selected)
+            return completion_answer(question, selected, location)
         return "Tell me which task you want to complete, and I’ll lay out the steps."
     return status_answer(question, normalised, reference_date)
 
