@@ -74,7 +74,9 @@ export const buildTaskContext = (
     const key = serialised.id || serialised.title.toLowerCase();
     if (!byId.has(key)) byId.set(key, serialised);
   }
-  return Array.from(byId.values()).slice(0, 12);
+  // Lists are intentionally unlimited: the workspace may hold a long plan and
+  // the user asked for complete answers, not a truncated preview.
+  return Array.from(byId.values());
 };
 
 export const wantsTaskGuidance = (question: string, tasks: PythonTaskInput[]): boolean => {

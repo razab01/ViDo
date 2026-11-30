@@ -117,16 +117,17 @@ describe('taskGuidance', () => {
   });
 
   it('renders every task as a numbered line without truncating the list', () => {
-    const many: PythonTaskInput[] = Array.from({ length: 9 }, (_, index) =>
-      serializeTask({
-        ...task,
-        id: `t${index + 1}`,
-        title: `Task ${index + 1}`,
-      })
-    );
+    const manyTasks: SampleTask[] = Array.from({ length: 15 }, (_, index) => ({
+      ...task,
+      id: `t${index + 1}`,
+      title: `Task ${index + 1}`,
+    }));
+    const many: PythonTaskInput[] = manyTasks.map(serializeTask);
+    expect(buildTaskContext(manyTasks)).toHaveLength(15);
+
     const answer = localTaskGuidanceAnswer('list all the tasks I have', many);
-    expect(answer).toContain('9 active tasks');
-    for (let index = 1; index <= 9; index += 1) {
+    expect(answer).toContain('15 active tasks');
+    for (let index = 1; index <= 15; index += 1) {
       expect(answer).toContain(`${index}. “Task ${index}” — active`);
     }
   });
