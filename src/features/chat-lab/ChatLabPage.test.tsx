@@ -196,6 +196,37 @@ describe('ChatLabPage', () => {
     expect(screen.queryByText(/Wikipedia|arXiv|Source:|Engine:|Local:/i)).not.toBeInTheDocument();
   });
 
+  it('applies a task field change from the task just discussed', async () => {
+    const tasks: SampleTask[] = [
+      {
+        id: 't1',
+        title: 'Draft spec',
+        dueDate: '2030-12-01',
+        priority: 'medium',
+        state: 'active',
+        category: 'work',
+        createdAt: '2030-11-01',
+      },
+    ];
+    const onUpdateTask = vi.fn();
+    mockedAnswer.mockResolvedValueOnce('“Draft spec” is active. Due 2030-12-01.');
+    render(<ChatLabPage tasks={tasks} onUpdateTask={onUpdateTask} />);
+    await screen.findByText('Start a conversation');
+
+    sendMessage('Tell me about Draft spec');
+    await screen.findByText('“Draft spec” is active. Due 2030-12-01.');
+
+    sendMessage('ok change Priority to high');
+    await waitFor(() => {
+      expect(screen.getByText('Updated “Draft spec” priority to high.')).toBeInTheDocument();
+    });
+    expect(onUpdateTask).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 't1', priority: 'high' })
+    );
+    expect(mockedAnswer).toHaveBeenCalledTimes(1);
+    expect(mockedClassify).not.toHaveBeenCalled();
+  });
+
   it('does not drop a message sent immediately after render', async () => {
     render(<ChatLabPage />);
     sendMessage('who is president of spain');

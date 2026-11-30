@@ -3,6 +3,7 @@ import type { SampleTask } from '../../data/sampleTasks';
 import type { PythonTaskInput } from '../ml-lab/pythonApi';
 import {
   buildTaskContext,
+  findTaskMutation,
   localTaskGuidanceAnswer,
   selectTaskForQuestion,
   serializeTask,
@@ -69,5 +70,48 @@ describe('taskGuidance', () => {
     expect(answer).toContain('Write the outline');
     expect(answer).toContain('Review the outline');
     expect(answer).not.toMatch(/Wikipedia|arXiv|Source:|Engine:|Local:|Python:/i);
+  });
+
+  it('recognises conversational all-task wording without encyclopedia routing', () => {
+    expect(wantsTaskGuidance('ok tell me all task I have', context)).toBe(true);
+    const answer = localTaskGuidanceAnswer('ok tell me all task I have', context);
+    expect(answer).toContain('1 active task');
+    expect(answer).toContain('Draft spec');
+    expect(answer).not.toMatch(/Wikipedia|Secrets/i);
+  });
+
+  it('resolves a field change from the task just discussed', () => {
+    const mutation = findTaskMutation(
+      'ok change Priority to high',
+      [task],
+      [{ question: 'Tell me about Draft spec', answer: '“Draft spec” is active.' }]
+    );
+    expect(mutation?.task?.id).toBe('t1');
+    expect(mutation?.patch).toEqual({ priority: 'high' });
+    expect(mutation?.reply).toContain('priority to high');
+  });
+
+  it('does not treat a field value as a task-name match', () => {
+    const other: SampleTask = {
+      id: 't2',
+      title: 'Pay Monthly High-Speed Internet Bill',
+      dueDate: '2030-12-05',
+      state: 'active',
+      category: 'home',
+      createdAt: '2030-11-01',
+    };
+    const mutation = findTaskMutation(
+      'ok change Priority to high',
+      [task, other],
+      [{ question: 'Tell me about Draft spec', answer: '“Draft spec” is active.' }]
+    );
+    expect(mutation?.task?.id).toBe('t1');
+    expect(mutation?.patch).toEqual({ priority: 'high' });
+  });
+
+  it('supports explicit task names and ignores booking wording', () => {
+    const mutation = findTaskMutation('change priority of Draft spec to low', [task], []);
+    expect(mutation?.patch).toEqual({ priority: 'low' });
+    expect(findTaskMutation('book a task for Draft spec tomorrow', [task], [])).toBeNull();
   });
 });

@@ -6,14 +6,15 @@
  * asking "what's the update on X" or "how do I finish X" still works on a
  * machine without the Python service.
  */
-import type { SampleTask } from '../../data/sampleTasks';
+import type { SampleTask, TaskCategory, TaskPriority } from '../../data/sampleTasks';
 import type { PythonTaskInput } from '../ml-lab/pythonApi';
+import { getTodayDateString } from '../../utils/dateUtils';
 
 const BOOKING_START = /^\s*(?:(?:please\s+)?(?:book|schedule|create|add|set\s*up|remind\s+me)\b)/i;
 const TASK_NOUN = /\b(?:task|tasks|to-?do|todos?|checklist|errand|errands|deadline|deadlines)\b/i;
 const REFERENCE = /\b(?:it|this|that|my|mine|last|previous|current)\b/i;
 const STATUS_INTENT =
-  /\b(?:update|updates|status|progress|state|due|deadline|when|completed|complete|finished|done|overdue|upcoming|today|show|list|which|what|tell\s+me\s+about)\b/i;
+  /\b(?:update|updates|status|progress|state|due|deadline|when|completed|complete|finished|done|overdue|upcoming|today|show|list|which|what|tell(?:\s+me)?|about|have|all|any|give)\b/i;
 const HELP_INTENT =
   /\b(?:how|steps?|guide|complete|finish|get\s+done|work\s+on|next|help|tutorial)\b/i;
 
@@ -193,4 +194,197 @@ export const localTaskGuidanceAnswer = (
     return parts.join(' ');
   }
   return statusAnswer(question, tasks);
+};
+
+export interface ChatHistoryTurnLike {
+  question: string;
+  answer: string;
+}
+
+/** A deterministic task edit parsed from conversational wording. */
+export interface TaskMutation {
+  task: SampleTask | null;
+  reply: string;
+  patch?: Partial<SampleTask>;
+}
+
+const MUTATION_START =
+  /^(?:(?:ok|okay|so|please|now|also|alright)\s+)*(?:(?:can|could)\s+you\s+(?:please\s+)?)?(?:change|set(?!\s+up)|update|make|mark|move|reschedule|push)\b/i;
+const MUTATION_FIELDS: Array<{ field: 'priority' | 'category' | 'state' | 'dueDate' | 'dueTime' | 'startDate'; pattern: RegExp }> = [
+  { field: 'dueTime', pattern: /\b(?:due\s+time|time)\b/i },
+  { field: 'dueDate', pattern: /\b(?:due\s*date|deadline|due)\b/i },
+  { field: 'startDate', pattern: /\bstart(?:\s+date)?\b/i },
+  { field: 'priority', pattern: /\bpriority\b/i },
+  { field: 'category', pattern: /\bcategory\b/i },
+  { field: 'state', pattern: /\b(?:state|status|complete|completed|done|finished|reopen|reopened|active)\b/i },
+];
+
+const parsePriority = (value: string): TaskPriority | 'clear' | null => {
+  if (/\b(?:no|none|without)\b|\bclear\b/i.test(value)) return 'clear';
+  if (/\b(?:high|urgent|critical|important)\b/i.test(value)) return 'high';
+  if (/\bmedium\b/i.test(value)) return 'medium';
+  if (/\blow\b/i.test(value)) return 'low';
+  return null;
+};
+
+const parseCategory = (value: string): TaskCategory | null => {
+  if (/\b(?:work|professional|office)\b/i.test(value)) return 'work';
+  if (/\b(?:home|household|living)\b/i.test(value)) return 'home';
+  if (/\bpersonal\b/i.test(value)) return 'personal';
+  return null;
+};
+
+const parseDate = (value: string, now: Date): string | null => {
+  const iso = value.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+  if (iso) return iso[1];
+  if (/\btomorrow\b/i.test(value)) {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    return getTodayDateString(date);
+  }
+  if (/\bnext\s+week\b/i.test(value)) {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7);
+    return getTodayDateString(date);
+  }
+  if (/\btoday\b/i.test(value)) return getTodayDateString(now);
+  const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  const weekday = value.toLowerCase().match(/\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/);
+  if (weekday) {
+    const target = weekdays.indexOf(weekday[1]);
+    const delta = (target - now.getDay() + 7) % 7 || 7;
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + delta);
+    return getTodayDateString(date);
+  }
+  return null;
+};
+
+const parseTime = (value: string): string | null => {
+  const withoutDate = value.replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ');
+  const match = withoutDate.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i);
+  if (!match) return null;
+  let hour = Number(match[1]);
+  const minute = match[2] ?? '00';
+  if (match[3]) {
+    if (hour === 12) hour = 0;
+    if (/pm/i.test(match[3])) hour += 12;
+  }
+  if (hour > 23 || Number(minute) > 59) return null;
+  return `${String(hour).padStart(2, '0')}:${minute}`;
+};
+
+const findTaskInHistory = (history: ChatHistoryTurnLike[], tasks: SampleTask[]): SampleTask | null => {
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const turn = history[index];
+    const text = `${turn.question ?? ''} ${turn.answer ?? ''}`.toLowerCase();
+    const mentioned = tasks.filter((task) => {
+      const title = clean(task.title).toLowerCase();
+      return title.length > 3 && text.includes(title);
+    });
+    if (mentioned.length === 1) return mentioned[0];
+  }
+  return null;
+};
+
+const stripMutationWords = (question: string): string =>
+  clean(question)
+    .replace(MUTATION_START, ' ')
+    .replace(/\b(?:priority|category|status|state|due(?:\s*date|\s*time)?|deadline|start(?:\s*date)?|time)\b/gi, ' ')
+    .replace(
+      /\b(?:high|medium|low|urgent|critical|important|work|home|personal|complete|completed|done|finished|active|reopen|reopened|today|tomorrow)\b/gi,
+      ' '
+    )
+    .replace(/\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b/gi, ' ')
+    .replace(/\b(?:to|of|for|the|a|an|is|on|at)\b/gi, ' ')
+    .trim();
+
+const resolveMutationTask = (
+  question: string,
+  tasks: SampleTask[],
+  history: ChatHistoryTurnLike[]
+): SampleTask | null => {
+  const inputs = tasks.map(serializeTask);
+  const byKey = new Map(tasks.map((task) => [`${task.id ?? ''}|${clean(task.title).toLowerCase()}`, task]));
+  const selected = selectTaskForQuestion(stripMutationWords(question), inputs);
+  if (selected) {
+    const key = `${selected.id ?? ''}|${clean(selected.title).toLowerCase()}`;
+    const match = byKey.get(key);
+    if (match) return match;
+  }
+  if (REFERENCE.test(question)) {
+    const visible = tasks.filter((task) => !task.isArchived);
+    if (visible.length === 1) return visible[0];
+  }
+  return findTaskInHistory(history, tasks);
+};
+
+/**
+ * Handles follow-ups such as "ok change priority to high" after the user has
+ * just asked about a task. These are workspace edits, not encyclopedia topics.
+ */
+export const findTaskMutation = (
+  question: string,
+  tasks: SampleTask[],
+  history: ChatHistoryTurnLike[] = [],
+  now: Date = new Date()
+): TaskMutation | null => {
+  const text = clean(question);
+  if (!MUTATION_START.test(text) || !tasks.length) return null;
+
+  const match = MUTATION_FIELDS.map((entry) => ({ ...entry, found: entry.pattern.exec(text) }))
+    .filter((entry) => entry.found)
+    .sort((a, b) => (a.found?.index ?? 0) - (b.found?.index ?? 0))[0];
+  if (!match?.found) return null;
+
+  const field = match.field;
+  const value = text.slice((match.found.index ?? 0) + match.found[0].length);
+  const task = resolveMutationTask(text, tasks, history);
+  const title = task ? clean(task.title) : '';
+
+  if (!task) {
+    return { task: null, reply: 'Which task should I update?' };
+  }
+
+  if (field === 'priority') {
+    const priority = parsePriority(value);
+    if (!priority) {
+      return { task, reply: `What priority should I set for “${title}” — high, medium, or low?` };
+    }
+    if (priority === 'clear') {
+      return { task, reply: `Cleared the priority for “${title}”.`, patch: { priority: undefined } };
+    }
+    return { task, reply: `Updated “${title}” priority to ${priority}.`, patch: { priority } };
+  }
+
+  if (field === 'category') {
+    const category = parseCategory(value);
+    if (!category) {
+      return { task, reply: `What category should I set for “${title}” — personal, home, or work?` };
+    }
+    return { task, reply: `Updated “${title}” category to ${category}.`, patch: { category } };
+  }
+
+  if (field === 'state') {
+    const completed = /\b(?:complete|completed|done|finished)\b/i.test(value);
+    const active = /\b(?:active|reopen|reopened|incomplete|not\s+done)\b/i.test(value);
+    if (completed === active) {
+      return { task, reply: `Should “${title}” be marked complete or active?` };
+    }
+    return {
+      task,
+      reply: completed ? `Marked “${title}” complete.` : `Reopened “${title}”.`,
+      patch: completed
+        ? { state: 'completed', completedAt: new Date().toISOString() }
+        : { state: 'active', completedAt: undefined },
+    };
+  }
+
+  if (field === 'dueTime') {
+    const time = parseTime(value);
+    if (!time) return { task, reply: `What time should I set for “${title}”?` };
+    return { task, reply: `Updated “${title}” time to ${time}.`, patch: { dueTime: time } };
+  }
+
+  const date = parseDate(value, now);
+  if (!date) return { task, reply: `What date should I set for “${title}”?` };
+  const label = field === 'startDate' ? 'start date' : 'due date';
+  return { task, reply: `Updated “${title}” ${label} to ${date}.`, patch: { [field]: date } };
 };

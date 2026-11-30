@@ -32,7 +32,7 @@ import {
   type ConversePolicyResult,
   type PythonAnswerResult,
 } from '../ml-lab/pythonApi';
-import { buildTaskContext, wantsTaskGuidance } from './taskGuidance';
+import { buildTaskContext, findTaskMutation, wantsTaskGuidance } from './taskGuidance';
 import {
   getActiveResult,
   readSnapshot,
@@ -303,7 +303,12 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
     // "what's the update" or "how do I finish it" question can be grounded in
     // the user's own tasks instead of a generic encyclopedia answer.
     const taskContext = buildTaskContext(tasks, currentThread.lastTask);
-    const taskQuestion = wantsTaskGuidance(resolved, taskContext);
+    const mutationTasks =
+      currentThread.lastTask && !tasks?.some((task) => task.id === currentThread.lastTask?.id)
+        ? [...(tasks ?? []), currentThread.lastTask]
+        : tasks ?? [];
+    const taskMutation = findTaskMutation(resolved, mutationTasks, history);
+    const taskQuestion = !taskMutation && wantsTaskGuidance(resolved, taskContext);
     const pythonAvailable = await isPythonAvailable();
 
     // The DPO router only helps with task-request wording. Deterministic
@@ -313,7 +318,7 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
         resolved
       );
     let policy: ConversePolicyResult | null = null;
-    if (pythonAvailable && taskWording && !graphBookingActive && !taskQuestion) {
+    if (pythonAvailable && taskWording && !graphBookingActive && !taskQuestion && !taskMutation) {
       try {
         policy = await classifyConverseIntent(resolved, hasDocument);
       } catch {
@@ -357,6 +362,23 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
     setBusy(true);
 
     try {
+      // Explicit field edits are workspace mutations, not encyclopedia topics.
+      // Resolve the task from the current wording or the task just discussed.
+      if (taskMutation) {
+        if (taskMutation.patch && taskMutation.task && onUpdateTask) {
+          const updatedTask: SampleTask = { ...taskMutation.task, ...taskMutation.patch };
+          onUpdateTask(updatedTask);
+          setThreadLastTask(userId, currentThread.id, updatedTask);
+        }
+        patchMessage(userId, currentThread.id, pendingMessage.id, {
+          text: taskMutation.patch && taskMutation.task && !onUpdateTask
+            ? 'Task updates are not available in this workspace.'
+            : taskMutation.reply,
+          pending: false,
+        });
+        return;
+      }
+
       if (
         onCreateTask &&
         currentThread.lastTask &&

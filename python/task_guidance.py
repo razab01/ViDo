@@ -32,7 +32,7 @@ _REFERENCE = re.compile(r"\b(?:it|this|that|my|mine|last|previous|current)\b", r
 _STATUS = re.compile(
     r"\b(?:update|updates|status|progress|state|due|deadline|when|completed|"
     r"complete|finished|done|overdue|upcoming|today|show|list|which|what|"
-    r"tell\s+me\s+about)\b",
+    r"tell(?:\s+me)?|about|have|all|any|give)\b",
     re.I,
 )
 _HELP = re.compile(

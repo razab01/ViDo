@@ -1986,6 +1986,19 @@ class TaskGuidanceTests(unittest.TestCase):
         self.assertIn("Draft spec", answer)
         self.assertIn("Call plumber", answer)
 
+    def test_conversational_all_tasks_wording_stays_on_tasks(self):
+        for question in (
+            "ok tell me all task I have",
+            "tell me all the tasks I have",
+            "what tasks do I have",
+        ):
+            with self.subTest(question=question):
+                answer = task_guidance.answer(question, self.TASKS, date(2030, 12, 1))
+                self.assertIsNotNone(answer)
+                self.assertIn("2 active tasks", answer)
+                self.assertNotIn("Wikipedia", answer)
+                self.assertNotIn("Secrets", answer)
+
     def test_completion_help_uses_task_steps_and_internal_evidence(self):
         tasks = [
             {
