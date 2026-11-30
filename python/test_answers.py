@@ -2393,6 +2393,178 @@ class TaskGuidanceTests(unittest.TestCase):
             task_guidance.location_statement_answer("I am from India so how do it")
         )
 
+    def test_multi_search_selector_chooses_the_most_satisfied_answer(self):
+        def ev(title: str, extract: str):
+            return wikipedia.Evidence("task guidance", title, extract, (), True)
+
+        cases = [
+            {
+                "name": "technical specification beats a screenplay article",
+                "task": {
+                    "title": "Draft technical specification",
+                    "description": "Write the outline and review the specification.",
+                    "state": "active",
+                },
+                "question": "how can I complete the Draft technical specification task?",
+                "location": None,
+                "evidence": [
+                    ev("Draft technical specification", "Wikipedia: Peer reviews improve specifications. Submit the specification draft and review the outline before release."),
+                    ev("Spec script", "A spec script is an unsolicited screenplay written by a screenwriter."),
+                    ev("Technical drawing", "Technical drawing is a visual language used in engineering and architecture."),
+                    ev("Outline", "An outline is a summary of a written work."),
+                ],
+                "expected": ["Peer reviews improve specifications"],
+                "forbidden": ["screenplay", "screenwriter"],
+            },
+            {
+                "name": "India renewal beats Illinois and generic pages",
+                "task": {
+                    "title": "Submit Vehicle Registration Renewal",
+                    "description": "Complete online renewal form and verify proof of emissions inspection.",
+                    "state": "active",
+                },
+                "question": "I am from India so how to do that",
+                "location": None,
+                "evidence": [
+                    ev("Vehicle registration plates of Illinois", "The U.S. state of Illinois first required residents to register motor vehicles in 1907. Plates are issued by the Illinois Secretary of State."),
+                    ev("Vehicle registration plates of India", "All motorised vehicles in India are tagged with a registration number issued by a Regional Transport Office (RTO)."),
+                    ev("Vehicle registration", "Vehicle registration identifies a motor vehicle in a jurisdiction."),
+                    ev("Submit Vehicle Registration Renewal", "In India, renewal requires the registration form and proof of emissions inspection. Submit it to the Regional Transport Office."),
+                ],
+                "expected": ["Regional Transport Office", "emissions inspection"],
+                "forbidden": ["Illinois", "Secretary of State"],
+            },
+            {
+                "name": "same-named film never becomes an errand guide",
+                "task": {
+                    "title": "Morning walk",
+                    "description": "Go for a short walk and stretch afterwards.",
+                    "state": "active",
+                },
+                "question": "ok how to do that",
+                "location": None,
+                "evidence": [
+                    ev("Morning Walk (film)", "Morning Walk is an Indian Hindi-language film directed by Arup Dutta featuring Anupam Kher."),
+                    ev("Walking", "Walking is a form of physical exercise and relaxation."),
+                    ev("Morning", "Morning is the early part of the day."),
+                    ev("Stretching", "Stretching is a form of physical exercise in which a muscle is lengthened."),
+                ],
+                "expected": ["Go for a short walk"],
+                "forbidden": ["film", "Anupam Kher", "handled as follows"],
+            },
+            {
+                "name": "passport renewal picks the procedure over trivia",
+                "task": {
+                    "title": "Renew passport",
+                    "description": "Submit the application form and verify identity documents.",
+                    "state": "active",
+                },
+                "question": "how do I finish Renew passport?",
+                "location": None,
+                "evidence": [
+                    ev("Passport stamps", "Passport stamps are collectible marks issued by border officials."),
+                    ev("Passport", "A passport is a travel document issued by a government."),
+                    ev("Renew passport", "Passport renewal requires a completed application form, identity documents and a fee. Submit the form to the passport office."),
+                    ev("Travel document", "A travel document allows international travel."),
+                ],
+                "expected": ["identity documents", "application form"],
+                "forbidden": ["collectible"],
+            },
+            {
+                "name": "remembered Germany excludes United States rules",
+                "task": {
+                    "title": "File tax return",
+                    "description": "Gather receipts, complete the form and submit to the tax authority.",
+                    "state": "active",
+                },
+                "question": "how do I do that",
+                "location": "Germany",
+                "evidence": [
+                    ev("Internal Revenue Service", "In the United States, the IRS processes tax returns and issues refunds."),
+                    ev("Tax return", "A tax return is a form filed with a tax authority."),
+                    ev("Germany", "Germany is a country in Central Europe."),
+                    ev("Tax return in Germany", "In Germany, the tax return is filed with the Finanzamt. Submit the form and receipts to the tax authority."),
+                ],
+                "expected": ["For Germany", "Finanzamt", "tax authority"],
+                "forbidden": ["IRS", "United States"],
+            },
+            {
+                "name": "two relevant candidates choose the stronger procedure",
+                "task": {
+                    "title": "Draft project plan",
+                    "description": "Review the plan and get approval.",
+                    "state": "active",
+                },
+                "question": "how do I complete Draft project plan?",
+                "location": None,
+                "evidence": [
+                    ev("Project plan", "A project plan is a document used in project management."),
+                    ev("Project management", "Project management includes planning, executing and closing work."),
+                    ev("Approval", "Approval means a formal agreement to a proposal."),
+                    ev("Project plan review", "Project plans require review. Review the plan and submit it for approval."),
+                ],
+                "expected": ["submit it for approval"],
+                "forbidden": ["formal agreement"],
+            },
+            {
+                "name": "flowchart steps in the task guide the choice",
+                "task": {
+                    "title": "Launch newsletter",
+                    "description": "Plan -> Draft -> Review",
+                    "steps": ["Plan", "Draft", "Review"],
+                    "state": "active",
+                },
+                "question": "how do I finish Launch newsletter?",
+                "location": None,
+                "evidence": [
+                    ev("Newsletter", "A newsletter is a printed or electronic report distributed to subscribers."),
+                    ev("Publishing", "Publishing is the distribution of content to the public."),
+                    ev("Launch newsletter", "Newsletter launch requires a plan, a draft and a review before publication."),
+                    ev("Email marketing", "Email marketing uses messages to promote products."),
+                ],
+                "expected": ["a plan, a draft and a review"],
+                "forbidden": ["subscribers"],
+            },
+            {
+                "name": "the best result can arrive last",
+                "task": {
+                    "title": "Organise charity event",
+                    "description": "Book the venue, arrange volunteers and confirm the permit.",
+                    "state": "active",
+                },
+                "question": "how do I do Organise charity event?",
+                "location": None,
+                "evidence": [
+                    ev("Charity", "A charity is a nonprofit organisation."),
+                    ev("Event", "An event is a planned happening."),
+                    ev("Volunteer", "A volunteer is a person who offers services freely."),
+                    ev("Event permit", "To organise a charity event, book the venue, arrange volunteers and confirm the permit with the local authority."),
+                ],
+                "expected": ["confirm the permit"],
+                "forbidden": ["nonprofit organisation"],
+            },
+        ]
+
+        for case in cases:
+            with self.subTest(case["name"]):
+                with patch.object(
+                    task_guidance.wikipedia, "evidence", side_effect=case["evidence"]
+                ) as lookup:
+                    answer = task_guidance.answer(
+                        case["question"],
+                        [case["task"]],
+                        date(2030, 12, 1),
+                        case["location"],
+                    )
+                self.assertIsNotNone(answer)
+                self.assertEqual(lookup.call_count, 4)
+                for expected in case["expected"]:
+                    self.assertIn(expected, answer)
+                for forbidden in case["forbidden"]:
+                    self.assertNotIn(forbidden, answer)
+                for badge in ("Wikipedia", "arXiv", "Python", "Local", "Source:"):
+                    self.assertNotIn(badge, answer)
+
     def test_completion_help_still_works_when_lookups_fail(self):
         with patch.object(
             task_guidance.wikipedia, "evidence", side_effect=RuntimeError("offline")

@@ -391,6 +391,73 @@ def _topic_from_task(task: dict) -> str:
     return " ".join(tokens[:6]).strip() or title
 
 
+def _search_topics_for_task(topic: str, location: Optional[str]) -> List[str]:
+    """Build a few distinct Graph RAG lookups from one task.
+
+    The task title alone can land on a same-named film or company. Alternate
+    procedure-shaped queries let the community search compare several current
+    candidates before the answer layer chooses the most useful one.
+    """
+
+    topic = _clean_text(topic)
+    if not topic:
+        return []
+    topics = [topic]
+    if location:
+        core = re.sub(
+            r"\b(?:submit|submission|renew|renewal|apply|application|file|filing|"
+            r"complete|finish|book|schedule|create|setup|set\s*up|task|form)\b",
+            " ",
+            topic,
+            flags=re.I,
+        )
+        core = _WHITESPACE.sub(" ", core).strip(" -")
+        if len(core) >= 3:
+            topics.extend([f"{core} in {location}", f"{core} rules in {location}"])
+        topics.append(f"{topic} process")
+    else:
+        topics.extend(
+            [f"{topic} process", f"{topic} requirements", f"{topic} checklist"]
+        )
+    result: List[str] = []
+    for value in topics:
+        value = _clean_text(value)
+        if value and value.lower() not in {item.lower() for item in result}:
+            result.append(value)
+    return result[:4]
+
+
+def _score_evidence(
+    evidence: Any,
+    task: dict,
+    topic: str,
+    location: Optional[str],
+) -> Optional[Tuple[float, str]]:
+    """Score one candidate against the task, place and procedural value."""
+
+    supported = bool(getattr(evidence, "supported", False))
+    extract = _clean_context(getattr(evidence, "extract", None))
+    if not supported or not extract:
+        return None
+    title = _clean_text(getattr(evidence, "title", None))
+    if not _relevant_context(extract, topic, task, title):
+        return None
+    if not _location_compatible(location, f"{title} {extract}"):
+        return None
+
+    haystack = f"{title} {extract}".lower()
+    overlap = sum(
+        1
+        for token in _context_tokens(task)
+        if re.search(rf"\b{re.escape(token)}(?:s|es)?\b", haystack)
+    )
+    procedural = min(len(_PROCEDURAL_EVIDENCE.findall(haystack)), 4)
+    exact = 4 if topic and topic.lower() in haystack else 0
+    placed = 6 if location and wikipedia.location_matches(location, haystack) else 0
+    score = overlap * 3 + procedural * 2 + exact + placed + len(extract) / 1000
+    return score, extract
+
+
 def _steps_from_task(task: dict) -> List[str]:
     steps: List[str] = []
 
@@ -442,27 +509,29 @@ def completion_answer(question: str, task: dict, location: Optional[str] = None)
     topic = _topic_from_task(task)
     evidence_text = ""
     if topic:
-        try:
-            evidence = wikipedia.evidence(
-                question,
-                " ".join(steps),
-                topic=topic,
-                location=resolved_location,
-            )
-        except Exception:
-            evidence = None
-        if evidence and evidence.supported and evidence.extract:
-            candidate = _clean_context(evidence.extract)
-            if (
-                candidate
-                and _relevant_context(
-                    candidate, topic, task, _clean_text(evidence.title)
+        candidates: List[Tuple[float, str]] = []
+        seen: set[Tuple[str, str]] = set()
+        for lookup_topic in _search_topics_for_task(topic, resolved_location):
+            try:
+                evidence = wikipedia.evidence(
+                    lookup_topic,
+                    " ".join(steps),
+                    topic=lookup_topic,
+                    location=resolved_location,
                 )
-                and _location_compatible(
-                    resolved_location, f"{_clean_text(evidence.title)} {candidate}"
-                )
-            ):
-                evidence_text = candidate
+            except Exception:
+                continue
+            scored = _score_evidence(evidence, task, topic, resolved_location)
+            if not scored:
+                continue
+            score, candidate = scored
+            key = (candidate.lower(), _clean_text(getattr(evidence, "title", None)).lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            candidates.append((score, candidate))
+        if candidates:
+            evidence_text = max(candidates, key=lambda item: item[0])[1]
 
     if evidence_text:
         lead = f"For {resolved_location}, " if resolved_location else ""
