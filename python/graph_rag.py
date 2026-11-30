@@ -8,6 +8,7 @@ graph before the TypeScript fallback is ever needed.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import networkx as nx
@@ -750,10 +751,11 @@ def answer(
     # incidental dataset keyword match. Search Wikipedia through HF first,
     # unless the person explicitly asked for papers or research.
     if _is_general_knowledge(question) and not _wants_papers(question):
-        wiki_answer = internet_text or (
-            wikipedia_answer(question)
-            if location is None
-            else wikipedia_answer(question, location=location)
+        # A remembered place must not rewrite a plain definition ("strategy"
+        # must not become "Strategy&"). Only a place named in this question or
+        # in a rule/procedure request is evidence for a location-specific page.
+        wiki_answer = internet_text or wikipedia_answer(
+            question, location=evidence_location
         )
         if wiki_answer:
             return with_evidence(wiki_answer)
@@ -788,11 +790,7 @@ def answer(
             return arxiv_text
 
     # Last resort: anything not answered locally still gets a Wikipedia search.
-    wiki_answer = (
-        wikipedia_answer(question)
-        if location is None
-        else wikipedia_answer(question, location=location)
-    )
+    wiki_answer = wikipedia_answer(question, location=evidence_location)
     if wiki_answer:
         return with_evidence(wiki_answer)
 
@@ -806,6 +804,23 @@ def answer(
         "I understand the question, but I do not have enough information in this dataset yet. "
         "Upload a labelled file or ask a maths, general-knowledge or task question and I will answer directly."
     )
+
+
+def answer_question_file(path: Optional[str] = None) -> str:
+    """Answer the first real question in a question.txt-style file.
+
+    The file is a simple input surface for trying the Graph RAG planner without
+    the UI. Blank lines and ``#`` notes are ignored; the answer itself stays
+    badge-free because it goes through the normal answer router.
+    """
+
+    target = Path(path) if path else Path(__file__).with_name("question.txt")
+    text = target.read_text(encoding="utf-8")
+    for line in text.splitlines():
+        candidate = line.strip()
+        if candidate and not candidate.startswith("#"):
+            return answer(candidate, [], [])
+    return GREETING_ANSWER
 
 
 def answer_with_booking(

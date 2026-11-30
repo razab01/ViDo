@@ -127,4 +127,21 @@ describe('chatBrain', () => {
     expect(await answerLocally(resolved, context)).toContain('The Wealth of Nations');
     expect(mockedLookup).not.toHaveBeenCalledWith('Adam Smith');
   });
+
+  it('reframes a Wikipedia fallback instead of pasting its opening line', async () => {
+    mockedLookup.mockResolvedValueOnce({
+      title: 'Strategy',
+      extract: [
+        'Strategy (from Greek stratēgia, "troop leadership") is a general plan to achieve long-term goals.',
+        'In the sense of the art of the general, the term came into use in the 6th century.',
+        'Modern strategy draws on game theory, logistics and long-term planning.',
+      ].join(' '),
+    });
+
+    const answer = await wikipediaAnswer('what is strategy');
+    expect(answer).toContain('The key point is that');
+    expect(answer).toContain('game theory');
+    expect(answer).not.toContain('Strategy (from Greek');
+    expect(answer).not.toContain('In the sense of the art of the general');
+  });
 });

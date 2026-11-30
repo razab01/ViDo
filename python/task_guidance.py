@@ -16,6 +16,7 @@ import re
 from datetime import date
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+import query_planner
 import wikipedia
 
 # A booking instruction is a write request, never a task-status read.
@@ -54,6 +55,10 @@ _LOCATION_ONLY = re.compile(
     r"(?:\s+in|\s+from)?\s+(?:the\s+)?[A-Za-z][\w.'-]*(?:\s+then)?[.!?]*$",
     re.I,
 )
+
+# A support check can stop once one result is clearly about the task and the
+# stated place. The remaining variants only add network latency to chat.
+_STRONG_GUIDANCE_SCORE = 8.0
 
 _STOP_WORDS = {
     "about", "active", "all", "an", "and", "any", "are", "book", "can",
@@ -394,37 +399,39 @@ def _topic_from_task(task: dict) -> str:
 def _search_topics_for_task(topic: str, location: Optional[str]) -> List[str]:
     """Build a few distinct Graph RAG lookups from one task.
 
-    The task title alone can land on a same-named film or company. Alternate
-    procedure-shaped queries let the community search compare several current
-    candidates before the answer layer chooses the most useful one.
+    The task title alone can land on a same-named film or company. The shared
+    planner keeps the title, meaningful multi-word combinations and a
+    procedure- or place-shaped rewrite, so the best-of-N selector can compare
+    several current candidates before choosing the most useful one.
     """
 
-    topic = _clean_text(topic)
-    if not topic:
+    cleaned = _clean_text(topic)
+    if not cleaned:
         return []
-    topics = [topic]
-    if location:
-        core = re.sub(
-            r"\b(?:submit|submission|renew|renewal|apply|application|file|filing|"
-            r"complete|finish|book|schedule|create|setup|set\s*up|task|form)\b",
-            " ",
-            topic,
-            flags=re.I,
-        )
-        core = _WHITESPACE.sub(" ", core).strip(" -")
-        if len(core) >= 3:
-            topics.extend([f"{core} in {location}", f"{core} rules in {location}"])
-        topics.append(f"{topic} process")
-    else:
-        topics.extend(
-            [f"{topic} process", f"{topic} requirements", f"{topic} checklist"]
-        )
-    result: List[str] = []
-    for value in topics:
-        value = _clean_text(value)
-        if value and value.lower() not in {item.lower() for item in result}:
-            result.append(value)
-    return result[:4]
+    return list(query_planner.task_variants(cleaned, location, limit=4))
+
+
+def _is_strong_guidance(
+    evidence: Any,
+    topic: str,
+    location: Optional[str],
+) -> bool:
+    """Decide when one more lookup cannot improve a visible guidance reply.
+
+    A high relevance score alone is not enough: a generic article such as
+    "A tax return is a form..." can look relevant but omit the local procedure.
+    Stop early only when the result is tied to the stated place, or is the task
+    topic itself with several procedural signals.
+    """
+
+    title = _clean_text(getattr(evidence, "title", None))
+    extract = _clean_context(getattr(evidence, "extract", None))
+    haystack = f"{title} {extract}".lower()
+    procedure_hits = len(_PROCEDURAL_EVIDENCE.findall(haystack))
+    placed = bool(location and wikipedia.location_matches(location, haystack))
+    phrase = topic.lower().strip()
+    specific = bool(phrase and phrase in haystack)
+    return (placed and procedure_hits >= 2) or (specific and procedure_hits >= 3)
 
 
 def _score_evidence(
@@ -530,6 +537,13 @@ def completion_answer(question: str, task: dict, location: Optional[str] = None)
                 continue
             seen.add(key)
             candidates.append((score, candidate))
+            # A result tied to the stated place, or to the exact task with a
+            # real procedure, cannot be improved by the remaining variants.
+            # Stop here so a visible reply is not held up by extra lookups.
+            if score >= _STRONG_GUIDANCE_SCORE and _is_strong_guidance(
+                evidence, topic, resolved_location
+            ):
+                break
         if candidates:
             evidence_text = max(candidates, key=lambda item: item[0])[1]
 

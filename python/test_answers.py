@@ -20,6 +20,7 @@ if HERE in sys.path:
 sys.path.append(HERE)
 
 import arxiv  # noqa: E402
+import ask_question  # noqa: E402
 import concept_graph  # noqa: E402
 import converse_dpo  # noqa: E402
 import document_text  # noqa: E402
@@ -27,6 +28,7 @@ import evaluation  # noqa: E402
 import graph_rag  # noqa: E402
 import physics_planners as pp  # noqa: E402
 import plan_booking  # noqa: E402
+import query_planner  # noqa: E402
 import smart_answers  # noqa: E402
 import subject_rag  # noqa: E402
 import subject_solvers  # noqa: E402
@@ -671,6 +673,231 @@ class QuestionRoutingTests(unittest.TestCase):
             wikipedia.topic_phrase("ok what is game theory"),
             "game theory",
         )
+
+
+class GraphRagSearchPlannerTests(unittest.TestCase):
+    def test_plans_multi_word_searches_and_a_relationship_path(self):
+        plan = query_planner.plan("How does entropy relate to information?")
+
+        searches = [value.lower() for value in plan.searches]
+        self.assertIn("entropy information", searches)
+        self.assertTrue(any("entropy" in value and "information" in value for value in searches))
+        self.assertEqual(plan.mode, "relate")
+        self.assertGreaterEqual(len(plan.path_titles), 2)
+        self.assertEqual(plan.path_titles[0], "Entropy")
+        self.assertTrue(
+            any("Entropy Information Theory Advanced" == value for value in plan.searches)
+        )
+
+    def test_task_variants_keep_multi_word_combinations(self):
+        variants = [value.lower() for value in query_planner.task_variants(
+            "Draft technical specification", None
+        )]
+
+        self.assertIn("draft technical specification", variants)
+        self.assertTrue(any(value == "draft technical" for value in variants))
+        self.assertTrue(any(value == "technical specification" for value in variants))
+        self.assertTrue(any(value.endswith("process") for value in variants))
+
+    def test_best_search_wins_instead_of_the_first_generated_topic(self):
+        calls: List[str] = []
+
+        def search(topic, limit=10):
+            calls.append(str(topic))
+            key = str(topic).lower()
+            if key == "machine learning model training":
+                return [
+                    {
+                        "title": "Machine",
+                        "extract": (
+                            "A machine is a device that uses power to perform work. "
+                            "It has moving parts and needs an operator."
+                        ),
+                        "rank": 0,
+                    }
+                ]
+            if "machine learning" in key:
+                return [
+                    {
+                        "title": "Machine learning model training",
+                        "extract": (
+                            "Training a machine learning model uses labelled examples, adjusts "
+                            "weights and checks validation performance before release."
+                        ),
+                        "rank": 4,
+                    }
+                ]
+            return []
+
+        with (
+            patch.dict(wikipedia.CACHE, {}, clear=True),
+            patch.object(wikipedia, "_search", side_effect=search),
+            patch.object(wikipedia, "_hf_tokens", side_effect=evaluation._regex_tokens),
+        ):
+            answer = wikipedia.answer("Explain machine learning model training")
+
+        self.assertGreaterEqual(len(calls), 2)
+        self.assertIn("labelled examples", answer)
+        self.assertNotIn("moving parts", answer)
+
+    def test_answer_synthesises_relevant_sentences_not_an_opening_line(self):
+        opening = "Technology terms appear in many lessons and old textbooks."
+        second = "Students often hear the phrase before learning any details."
+        useful = (
+            "Quantum tunnelling lets a particle pass through a barrier that classical "
+            "physics forbids, which is useful in semiconductor devices."
+        )
+
+        def search(topic, limit=10):
+            return [
+                {
+                    "title": "Quantum tunnelling",
+                    "extract": " ".join([opening, second, useful]),
+                    "rank": 0,
+                }
+            ]
+
+        with (
+            patch.dict(wikipedia.CACHE, {}, clear=True),
+            patch.object(wikipedia, "_search", side_effect=search),
+            patch.object(wikipedia, "_hf_tokens", side_effect=evaluation._regex_tokens),
+        ):
+            answer = wikipedia.answer("What is quantum tunnelling?")
+
+        self.assertIn("semiconductor devices", answer)
+        self.assertNotIn(opening, answer)
+        self.assertNotIn(second, answer)
+        self.assertFalse(answer.startswith(opening))
+        self.assertFalse(answer.startswith(second))
+
+    def test_graph_path_node_is_used_as_an_additional_search(self):
+        calls: List[str] = []
+
+        def search(topic, limit=10):
+            calls.append(str(topic))
+            if "Information Theory Advanced" not in str(topic):
+                return []
+            return [
+                {
+                    "title": "Entropy in information theory",
+                    "extract": (
+                        "Entropy in information theory measures uncertainty and sets coding "
+                        "limits for a communication channel."
+                    ),
+                    "rank": 2,
+                }
+            ]
+
+        with (
+            patch.dict(wikipedia.CACHE, {}, clear=True),
+            patch.object(wikipedia, "_search", side_effect=search),
+            patch.object(wikipedia, "_hf_tokens", side_effect=evaluation._regex_tokens),
+        ):
+            answer = wikipedia.answer("How does entropy relate to information?")
+
+        self.assertTrue(any("Information Theory Advanced" in value for value in calls))
+        self.assertIn("coding limits", answer)
+        self.assertIn("The connection runs through Entropy", answer)
+
+    def test_question_file_drives_the_normal_answer_router(self):
+        self.assertIn("entropy", ask_question.load_question().lower())
+
+        with patch.object(graph_rag, "answer", return_value="file answer") as mocked:
+            result = graph_rag.answer_question_file()
+
+        self.assertEqual(result, "file answer")
+        self.assertEqual(mocked.call_count, 1)
+        self.assertIn("entropy", mocked.call_args.args[0].lower())
+
+    def test_evidence_uses_a_short_focused_plan(self):
+        calls: List[str] = []
+
+        def search(topic, limit=10):
+            calls.append(str(topic))
+            if "india" not in str(topic).lower():
+                return []
+            return [
+                {
+                    "title": "Vehicle registration plates of India",
+                    "extract": (
+                        "All motorised vehicles in India are tagged with a registration "
+                        "number issued by a Regional Transport Office (RTO)."
+                    ),
+                    "rank": 2,
+                }
+            ]
+
+        with (
+            patch.object(wikipedia, "_search", side_effect=search),
+            patch.object(wikipedia, "_hf_tokens", side_effect=evaluation._regex_tokens),
+        ):
+            result = wikipedia.evidence(
+                "I am from India so how to do that",
+                "renew the registration",
+                topic="Submit Vehicle Registration Renewal",
+                location="India",
+            )
+
+        self.assertLessEqual(len(calls), 4, calls)
+        self.assertTrue(any("india" in value.lower() for value in calls), calls)
+        self.assertIn("Regional Transport Office", result.extract or "")
+
+    def test_strict_definition_rejects_a_branded_near_title(self):
+        candidates = [
+            {
+                "title": "Strategy&",
+                "extract": (
+                    "The contract required PwC to drop the Booz name, and the unit "
+                    "became known as Strategy& in 2014."
+                ),
+                "rank": 0,
+            },
+            {
+                "title": "Decapitation",
+                "extract": (
+                    "Decapitation is a military strategy aimed at removing an enemy's leadership."
+                ),
+                "rank": 1,
+            },
+            {
+                "title": "Strategy",
+                "extract": (
+                    "Strategy is a general plan to achieve long-term goals. "
+                    "Modern strategy draws on game theory and logistics."
+                ),
+                "rank": 4,
+            },
+        ]
+        with (
+            patch.object(wikipedia, "_search", return_value=candidates),
+            patch.object(wikipedia, "_hf_tokens", side_effect=evaluation._regex_tokens),
+        ):
+            answer = wikipedia.concept_answer("what is strategy")
+
+        self.assertIn("general plan", answer)
+        self.assertNotIn("PwC", answer)
+
+        with (
+            patch.object(wikipedia, "_search", return_value=candidates),
+            patch.object(wikipedia, "_hf_tokens", side_effect=evaluation._regex_tokens),
+        ):
+            fallback = wikipedia.answer("what is strategy")
+        self.assertIn("general plan", fallback)
+        self.assertNotIn("decapitation", fallback.lower())
+
+    def test_remembered_location_does_not_rewrite_a_definition(self):
+        with (
+            patch.object(graph_rag, "wikipedia_concept_answer", return_value=None),
+            patch.object(
+                graph_rag, "wikipedia_answer", return_value="web definition of strategy"
+            ) as mocked,
+        ):
+            answer = graph_rag.answer(
+                "what is strategy", [], [], location="I am from Germany"
+            )
+
+        self.assertEqual(answer, "web definition of strategy")
+        self.assertIsNone(mocked.call_args.kwargs.get("location"))
 
 
 class TopicSelectionTests(unittest.TestCase):
@@ -1966,6 +2193,51 @@ class ArxivEvidenceTests(unittest.TestCase):
 
 
 class WikipediaEvidenceTests(unittest.TestCase):
+    def test_exact_title_is_fetched_when_search_omits_it(self):
+        requested = []
+
+        def get_json(params):
+            requested.append(dict(params))
+            if params.get("list") == "search":
+                return {
+                    "query": {
+                        "search": [
+                            {"title": "Decapitation"},
+                        ]
+                    }
+                }
+            return {
+                "query": {
+                    "pages": {
+                        "1": {
+                            "title": "Decapitation",
+                            "extract": (
+                                "Decapitation is a military strategy aimed at removing an enemy "
+                                "leadership, but it is not the general concept asked about."
+                            ),
+                        },
+                        "2": {
+                            "title": "Strategy",
+                            "extract": (
+                                "Strategy is a general plan to achieve long-term goals. "
+                                "Modern strategy draws on game theory and careful planning."
+                            ),
+                        },
+                    }
+                }
+            }
+
+        with (
+            patch.dict(wikipedia.CACHE, {}, clear=True),
+            patch.object(wikipedia, "_get_json", side_effect=get_json),
+            patch.object(wikipedia, "_hf_tokens", side_effect=evaluation._regex_tokens),
+        ):
+            answer = wikipedia.concept_answer("what is strategy")
+
+        self.assertIn("general plan", answer)
+        self.assertNotIn("decapitation", answer.lower())
+        self.assertTrue(any("strategy" in str(item.get("titles", "")).lower() for item in requested))
+
     def test_evidence_checks_subject_answers_without_adding_badges(self):
         seen = []
 
@@ -2594,13 +2866,46 @@ class TaskGuidanceTests(unittest.TestCase):
                         case["location"],
                     )
                 self.assertIsNotNone(answer)
-                self.assertEqual(lookup.call_count, 4)
+                # A strong result can end the lookup early; the planner still
+                # caps the work at four distinct searches.
+                self.assertGreaterEqual(lookup.call_count, 1)
+                self.assertLessEqual(lookup.call_count, 4)
                 for expected in case["expected"]:
                     self.assertIn(expected, answer)
                 for forbidden in case["forbidden"]:
                     self.assertNotIn(forbidden, answer)
                 for badge in ("Wikipedia", "arXiv", "Python", "Local", "Source:"):
                     self.assertNotIn(badge, answer)
+
+    def test_completion_help_stops_once_evidence_is_strong(self):
+        strong = wikipedia.Evidence(
+            "task guidance",
+            "Vehicle registration plates of India",
+            (
+                "In India, renewal requires the registration form and proof of "
+                "emissions inspection. Submit it to the Regional Transport Office."
+            ),
+            (),
+            True,
+        )
+        task = {
+            "title": "Submit Vehicle Registration Renewal",
+            "description": "Complete online renewal form and verify proof of emissions inspection.",
+            "state": "active",
+        }
+        with patch.object(
+            task_guidance.wikipedia, "evidence", return_value=strong
+        ) as lookup:
+            answer = task_guidance.answer(
+                "how do I finish this task in India?",
+                [task],
+                date(2030, 12, 1),
+                "India",
+            )
+
+        self.assertEqual(lookup.call_count, 1)
+        self.assertIn("Regional Transport Office", answer)
+        self.assertIn("Your task checklist", answer)
 
     def test_completion_help_still_works_when_lookups_fail(self):
         with patch.object(

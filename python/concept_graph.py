@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from dataclasses import dataclass
 from itertools import combinations
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -45,6 +46,18 @@ MECHANISM_RE = re.compile(
     r"|\b(?:what causes?|cause of|reason for|mechanism of|how does .{1,60} work)\b",
     re.I,
 )
+
+
+@dataclass(frozen=True)
+class QuestionPath:
+    """The strongest concept route found for a chat question."""
+
+    mode: str
+    nodes: Tuple[str, ...]
+    titles: Tuple[str, ...]
+    shared: Tuple[Tuple[str, ...], ...]
+    focus: Tuple[str, ...]
+
 
 # Words that are common in study questions but say nothing about a concept.
 QUERY_STOP = {
@@ -128,8 +141,16 @@ def _add_edge(
         # vague word shared by two unrelated subjects.
         if graph.nodes[left]["domain"] == graph.nodes[right]["domain"]:
             graph[left][right]["weight"] += 0.25
+        graph[left][right]["cost"] = 1.0 / max(0.05, graph[left][right]["weight"])
         return
-    graph.add_edge(left, right, weight=weight, shared=merged[:8], kind="shared-language")
+    graph.add_edge(
+        left,
+        right,
+        weight=weight,
+        cost=1.0 / max(0.05, weight),
+        shared=merged[:8],
+        kind="shared-language",
+    )
 
 
 def build_graph() -> nx.Graph:
@@ -344,6 +365,19 @@ def _shared_words(node_a: str, node_b: str) -> List[str]:
     return list(data.get("shared", []))[:3]
 
 
+def _best_path(node_a: str, node_b: str) -> List[str]:
+    """Strongest relationship path: shared alias links cost less to traverse."""
+
+    current = graph()
+    try:
+        return nx.shortest_path(current, node_a, node_b, weight="cost")
+    except (nx.NetworkXNoPath, nx.NetworkXError, KeyError, ZeroDivisionError):
+        try:
+            return nx.shortest_path(current, node_a, node_b)
+        except (nx.NetworkXNoPath, nx.NetworkXError):
+            return [node_a, node_b]
+
+
 def _path_line(path: Sequence[str]) -> str:
     current = graph()
     return " → ".join(current.nodes[node]["title"] for node in path)
@@ -524,6 +558,69 @@ def answer(question: str) -> Optional[str]:
     return _concept_answer(card_a)
 
 
+def question_path(question: str) -> QuestionPath:
+    """Understand the target and return its optimal relationship route.
+
+    This is the node-level view used by the search planner. It reuses the same
+    candidate ranking as the visible answer, so the searches follow the concepts
+    the person actually named instead of unrelated words in the question.
+    """
+
+    mode = _mode(question)
+    empty = QuestionPath(mode, (), (), (), ())
+    ranked = subject_rag.rank_cards(question)
+    if not ranked:
+        content = [
+            token for token in _tokens(question)
+            if len(token) >= 3 and token not in QUERY_STOP
+        ]
+        if any(token not in _known_tokens() for token in content):
+            return empty
+
+    candidates: List[subject_rag.TopicCard] = [card for _, _, card in ranked[:MAX_SEEDS]]
+    for card in _concept_candidates(question):
+        if card not in candidates:
+            candidates.append(card)
+    candidates = candidates[: MAX_SEEDS + 2]
+    if not candidates:
+        return empty
+
+    card_a, card_b = _two_concepts(candidates)
+    if mode in {"compare", "relate"}:
+        left, right = _first_position(card_a, question), _first_position(card_b, question)
+        if left < 10 ** 6 and right < 10 ** 6 and right < left:
+            card_a, card_b = card_b, card_a
+
+    node_a, node_b = _node_for(card_a), _node_for(card_b)
+    path: List[str] = []
+    if node_a and node_b:
+        path = _best_path(node_a, node_b)
+    elif node_a:
+        path = [node_a, *_neighbours(node_a, limit=1)]
+    elif node_b:
+        path = [node_b, *_neighbours(node_b, limit=1)]
+
+    shared: List[Tuple[str, ...]] = []
+    for left, right in zip(path, path[1:]):
+        shared.append(tuple(_shared_words(left, right)))
+
+    focus: List[str] = []
+    for node in path:
+        card = graph().nodes[node]["card"]
+        focus.append(card.title)
+        focus.extend(str(alias) for alias in card.aliases[:4])
+    for words in shared:
+        focus.extend(words)
+
+    return QuestionPath(
+        mode=mode,
+        nodes=tuple(path),
+        titles=tuple(graph().nodes[node]["title"] for node in path),
+        shared=tuple(shared),
+        focus=tuple(dict.fromkeys(str(value) for value in focus if value)),
+    )
+
+
 def reset() -> None:
     """Drop cached graph state (used by tests after a card reload)."""
     global _graph_cache, _known_vocabulary
@@ -532,10 +629,12 @@ def reset() -> None:
 
 
 __all__ = [
+    "QuestionPath",
     "answer",
     "build_graph",
     "graph",
     "partition",
+    "question_path",
     "reset",
     "stats",
 ]

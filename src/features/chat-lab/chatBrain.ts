@@ -36,6 +36,76 @@ const column = (cols: string[], patterns: RegExp[]): string | null => {
 
 const SMALL_WORDS = new Set(['of', 'the', 'and', 'in', 'on', 'for', 'de', 'van', 'von']);
 
+// The browser fallback must follow the same chat rules as Python: no badges and
+// no pasted encyclopedia opening line.
+const WIKI_BADGE = /^\s*(?:Wikipedia|arXiv|Source|Engine|Python|Local)\s*:\s*/i;
+const SENTENCE_SPLIT = /(?<=[.!?])\s+(?=[A-Z0-9(“"])/;
+const WIKI_CONTEXT_DEPENDENT =
+  /^(?:from then|in the sense|the term|this|that|these|those|such|also|however)\b/i;
+const WIKI_STOP_WORDS = new Set([
+  'about', 'also', 'are', 'been', 'from', 'have', 'into', 'that', 'the', 'their',
+  'them', 'then', 'there', 'these', 'they', 'this', 'those', 'was', 'were', 'what',
+  'when', 'which', 'with', 'would',
+]);
+
+const wikiKeyTokens = (text: string): Set<string> =>
+  new Set(
+    (text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter(
+      (token) => token.length > 2 && !WIKI_STOP_WORDS.has(token)
+    )
+  );
+
+const reframeWikiSentence = (sentence: string, prefix: string): string => {
+  let value = sentence.replace(WIKI_BADGE, '').trim();
+  value = value.replace(/^(?:A|An|The)\s+/i, '').trim();
+  if (!value) return '';
+  return prefix + value.charAt(0).toLowerCase() + value.slice(1);
+};
+
+/** Synthesize a short conversational answer instead of pasting an article lead. */
+const synthesizeWikiExtract = (
+  question: string,
+  subject: string,
+  extract: string
+): string | null => {
+  const sentences = extract
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(SENTENCE_SPLIT)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (!sentences.length) return null;
+
+  const queryTokens = new Set([...wikiKeyTokens(question), ...wikiKeyTokens(subject)]);
+  const ranked = sentences
+    .map((sentence, index) => {
+      const tokens = wikiKeyTokens(sentence);
+      let score = [...tokens].filter((token) => queryTokens.has(token)).length * 2;
+      if (/\b(?:is|are|means|involves|requires|uses)\b/i.test(sentence)) score += 1;
+      if (WIKI_CONTEXT_DEPENDENT.test(sentence)) score -= 3;
+      if (sentence.length > 320) score -= 1;
+      return { index, score };
+    })
+    .sort((left, right) => right.score - left.score || left.index - right.index);
+
+  const lead =
+    sentences.length >= 3
+      ? (ranked.find(
+          (item) => item.index >= 2 && !WIKI_CONTEXT_DEPENDENT.test(sentences[item.index])
+        )?.index ?? ranked[0].index)
+      : ranked[0].index;
+  const support = ranked.find((item) => item.index !== lead)?.index;
+  const prefixes = ['The key point is that ', 'It also explains that '];
+  const chosen = support === undefined ? [lead] : [lead, support];
+
+  return chosen
+    .map((index, position) =>
+      reframeWikiSentence(sentences[index], prefixes[Math.min(position, 1)])
+    )
+    .filter(Boolean)
+    .join(' ');
+};
+
 /** Keep acronyms as typed while making lowercase subjects readable in replies. */
 const titleSubject = (subject: string): string =>
   subject
@@ -218,7 +288,7 @@ export async function wikipediaAnswer(question: string): Promise<string | null> 
   if (!subject || /^\d+$/.test(subject) || subject.length < 3) return null;
   try {
     const summary = (await lookupTopic(subject)) ?? (await lookupTopicWord(subject));
-    return summary ? summary.extract.replace(/\s+/g, ' ').trim() : null;
+    return summary ? synthesizeWikiExtract(question, subject, summary.extract) : null;
   } catch {
     return null;
   }

@@ -21,7 +21,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 API = "https://en.wikipedia.org/w/api.php"
 USER_AGENT = "ViDo/1.0 (local answer engine; contact: local-user)"
-TIMEOUT = 6
+TIMEOUT = 4
 MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 CACHE: Dict[str, str] = {}
 # Disambiguation stubs such as "President of Spain may refer to:" are not
@@ -87,11 +87,32 @@ EVIDENCE_STOP_WORDS = {
     "when", "where", "which", "who", "why", "with", "was", "were",
 }
 
+# Answer text is synthesised from relevant sentences. A leading encyclopedia
+# line is deliberately reframed rather than pasted into chat as the answer.
+BADGE_PREFIX = re.compile(
+    r"^\s*(?:Wikipedia|Wikipedia:|Source|Engine|Local|Python)\s*[:\-]\s*", re.I
+)
+SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+SENTENCE_CUE = re.compile(
+    r"\b(?:is|are|means|refers|involves|requires|defined|process|method|"
+    r"system|rule|rules|step|steps|form|document|authority)\b",
+    re.I,
+)
+# "From then..." and "In the sense..." need the sentence before them to make
+# sense, so they are poor leads for a standalone chat reply.
+CONTEXT_DEPENDENT = re.compile(
+    r"^(?:from then|in the sense|the term|this|that|these|those|such|also|however)\b",
+    re.I,
+)
+
 _TOKENIZER = None
 _TOKENIZER_TRIED = False
 _JSON_CACHE: Dict[str, dict] = {}
 _LAST_REQUEST_AT = 0.0
-MIN_REQUEST_INTERVAL = 1.2
+MIN_REQUEST_INTERVAL = 0.4
+# A support check only needs enough evidence to trust the answer. Stop early
+# once a candidate is clearly about the topic so chat replies stay responsive.
+STRONG_EVIDENCE_SCORE = 5.0
 
 
 @dataclass(frozen=True)
@@ -121,6 +142,22 @@ def strip_leading_fillers(question: str) -> str:
 
 def _normalize_title(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", str(text or "").lower())).strip()
+
+
+def _is_exact_title(title: str, topic: str) -> bool:
+    """Reject near matches such as "Strategy&" for the topic "strategy"."""
+
+    topic_key = _normalize_title(topic)
+    if not topic_key:
+        return False
+    raw = re.sub(r"\s+", " ", str(title or "").lower()).strip(" .,!?:;")
+    if raw == topic_key:
+        return True
+    # A parenthetical or branded suffix normalises away, but it is not the
+    # plain concept the person asked about.
+    return _normalize_title(title) == topic_key and not re.search(
+        r"[^\w\s]", str(title or "")
+    )
 
 
 def _alias_pattern(alias: str) -> str:
@@ -257,6 +294,17 @@ def location_matches(location: Optional[str], text: str) -> bool:
     return False
 
 
+def _conflicting_location(location: Optional[str], text: str) -> bool:
+    """True when an article clearly belongs to a different stated place."""
+
+    if not location or location_matches(location, text):
+        return False
+    return any(
+        other != location and location_matches(other, text)
+        for other in LOCATION_ALIASES
+    )
+
+
 def _hf_tokens(text: str) -> List[str]:
     """Tokenize with the MiniLM Hugging Face tokenizer, with a regex fallback."""
     global _TOKENIZER, _TOKENIZER_TRIED
@@ -351,6 +399,15 @@ def _search(topic: str, limit: int = 10) -> List[dict]:
         return []
     titles = [str(item.get("title") or "") for item in payload.get("query", {}).get("search", [])]
     titles = [title for title in titles if title][:limit]
+    # Search results are not stable: a first cold query can omit the exact
+    # article and let an incidental page such as "Decapitation" win. Ask the
+    # extracts endpoint for the requested title too, so an exact concept page is
+    # always available to the best-of-N scorer.
+    wanted = str(topic or "").strip()
+    if wanted and len(wanted.split()) <= 8:
+        seen = {title.casefold() for title in titles}
+        if wanted.casefold() not in seen:
+            titles.append(wanted)
     if not titles:
         return []
 
@@ -369,7 +426,7 @@ def _search(topic: str, limit: int = 10) -> List[dict]:
     if not payload:
         return []
     candidates: List[dict] = []
-    by_title = {title: index for index, title in enumerate(titles)}
+    by_title = {title.casefold(): index for index, title in enumerate(titles)}
     for page in payload.get("query", {}).get("pages", {}).values():
         extract = re.sub(r"\s+", " ", str(page.get("extract") or "")).strip()
         title = str(page.get("title") or "")
@@ -380,70 +437,85 @@ def _search(topic: str, limit: int = 10) -> List[dict]:
             and len(extract) >= 60
         ):
             candidates.append(
-                {"title": title, "extract": extract, "rank": by_title.get(title, len(titles))}
+                {
+                    "title": title,
+                    "extract": extract,
+                    "rank": by_title.get(title.casefold(), len(titles)),
+                }
             )
     return candidates
 
 
-def _best_extract(
+def _key_tokens(text: str) -> set[str]:
+    """Content tokens used to judge whether a sentence is worth saying."""
+
+    return {
+        token for token in _hf_tokens(text)
+        if len(token) > 2 and token not in EVIDENCE_STOP_WORDS
+    }
+
+
+def _best_candidate(
     question: str,
     topic: str,
     candidates: Sequence[dict],
     location: Optional[str] = None,
     search_topic: Optional[str] = None,
-) -> Optional[str]:
+    focus: Sequence[str] = (),
+    strict: bool = False,
+) -> Optional[Tuple[float, dict]]:
+    """Rank every search result and return the strongest one, not the first."""
+
     topic_key = _normalize_title(topic)
     preferred_key = _normalize_title(TOPIC_ALIASES.get(topic_key, ""))
-    query_tokens = set(_hf_tokens(question)) | set(_hf_tokens(topic))
+    query_tokens = _key_tokens(question) | _key_tokens(topic)
     if search_topic:
-        query_tokens |= set(_hf_tokens(search_topic))
-    if not query_tokens:
+        query_tokens |= _key_tokens(search_topic)
+    focus_tokens = _key_tokens(" ".join(str(value) for value in focus))
+    if not query_tokens and not focus_tokens:
         return None
     location = location or detect_location(question)
 
-    # When Wikipedia has the exact article, it beats shorter parenthetical
-    # pages such as "Photosynthesis (board game)". Disambiguation pages were
-    # already filtered out by _search, so this is the meaning people asked for.
-    for candidate in candidates:
-        candidate_key = _normalize_title(candidate["title"])
-        if (topic_key and candidate_key == topic_key) or (
-            preferred_key and candidate_key == preferred_key
-        ):
-            return candidate["extract"]
-
-    best: Optional[str] = None
+    best: Optional[Tuple[float, dict]] = None
     best_score = float("-inf")
     for candidate in candidates:
-        title = candidate["title"]
-        extract = candidate["extract"]
+        title = str(candidate.get("title") or "")
+        extract = str(candidate.get("extract") or "")
         lowered = title.lower()
         title_key = _normalize_title(title)
         title_tokens = set(_hf_tokens(title))
         body_tokens = set(_hf_tokens(extract[:1500]))
 
+        exact = _is_exact_title(title, topic)
+        preferred = bool(preferred_key) and title_key == preferred_key
+        if strict and not (exact or preferred):
+            continue
+
         score = 4 * len(query_tokens & title_tokens) + len(query_tokens & body_tokens)
+        score += 2 * len(focus_tokens & title_tokens) + len(focus_tokens & body_tokens)
         score += max(0, 10 - int(candidate.get("rank", 10))) * 2
         if location:
-            # Location stated by the person outranks a page that only mentions
-            # the topic in a different country or state.
-            score += 18 if location_matches(location, title) else 6
-            if not location_matches(location, f"{title} {extract[:500]}"):
-                score -= 40
+            # A stated place is a hard constraint when an article clearly
+            # belongs somewhere else; otherwise it is only a ranking signal.
+            location_text = f"{title} {extract[:500]}"
+            if _conflicting_location(location, location_text):
+                continue
+            score += 18 if location_matches(location, location_text) else 0
 
-        exact = bool(topic_key) and title_key == topic_key
-        preferred = bool(preferred_key) and title_key == preferred_key
         parenthetical = bool(topic_key) and lowered.startswith(topic_key + " (")
         if exact:
-            score += 50
+            # An exact article must beat an incidental page whose body happens
+            # to mention the word, even after body-length normalisation.
+            score += 500
         elif preferred:
-            score += 60
+            score += 600
         elif parenthetical:
-            score += 30
+            score += 100
         elif topic_key and title_key.endswith(" " + topic_key):
             score += 8
 
-        # A page that defines the topic in its opening sentence is a better
-        # answer than a company or film that merely contains the same words.
+        # A page that defines the topic in its opening text is better than a
+        # company or film that merely contains the same words.
         if topic_key and re.search(rf"\b{re.escape(topic_key)}\b", _normalize_title(extract[:180])):
             score += 10
         if not (exact or preferred or parenthetical):
@@ -459,8 +531,118 @@ def _best_extract(
         score /= math.sqrt(len(body_tokens) + 1)
         if score > best_score:
             best_score = score
-            best = extract
+            best = (score, candidate)
     return best
+
+
+def _sentence_score(sentence: str, query_tokens: set[str], focus_tokens: set[str]) -> float:
+    tokens = _key_tokens(sentence)
+    score = 2.0 * len(query_tokens & tokens) + 3.0 * len(focus_tokens & tokens)
+    if SENTENCE_CUE.search(sentence):
+        score += 2.0
+    if CONTEXT_DEPENDENT.match(sentence):
+        score -= 4.0
+    if len(sentence) > 320:
+        score -= 2.0
+    return score
+
+
+def _reframe_sentence(sentence: str, prefix: str = "The key point is that ") -> str:
+    """Turn an encyclopedia sentence into a short conversational clause."""
+
+    value = BADGE_PREFIX.sub("", sentence).strip()
+    value = re.sub(r"^(?:A|An|The)\s+", "", value).strip()
+    if not value:
+        return ""
+    value = value[0].lower() + value[1:]
+    return prefix + value
+
+
+def _synthesize_extract(
+    question: str,
+    topic: str,
+    extract: str,
+    focus: Sequence[str] = (),
+    mode: str = "concept",
+    path_titles: Sequence[str] = (),
+) -> str:
+    """Build a grounded reply from relevant sentences, never a pasted lead."""
+
+    clean = BADGE_PREFIX.sub("", re.sub(r"\s+", " ", extract)).strip()
+    sentences = [item.strip() for item in SENTENCE_SPLIT.split(clean) if item.strip()]
+    if not sentences:
+        return ""
+
+    query_tokens = _key_tokens(question) | _key_tokens(topic)
+    focus_tokens = _key_tokens(" ".join(str(value) for value in focus))
+    ranked = sorted(
+        range(len(sentences)),
+        key=lambda index: (-_sentence_score(sentences[index], query_tokens, focus_tokens), index),
+    )
+
+    if len(sentences) >= 3:
+        # Prefer a sentence beyond the encyclopedia opening, then support it
+        # with the strongest other sentence. Opening lines alone read like a
+        # pasted article and rarely answer the actual question.
+        lead = next(
+            (
+                index
+                for index in ranked
+                if index >= 2 and not CONTEXT_DEPENDENT.match(sentences[index])
+            ),
+            ranked[0],
+        )
+        support = next((index for index in ranked if index != lead), None)
+        chosen = [lead] + ([support] if support is not None else [])
+    else:
+        chosen = ranked[:2]
+
+    parts: List[str] = []
+    prefixes = ("The key point is that ", "It also explains that ")
+    for position, index in enumerate(chosen):
+        sentence = sentences[index]
+        parts.append(_reframe_sentence(sentence, prefixes[min(position, len(prefixes) - 1)]))
+
+    prefix = ""
+    if len(path_titles) >= 2 and mode in {"relate", "compare", "mechanism"}:
+        route = " → ".join(str(title) for title in path_titles[:4])
+        prefix = f"The connection runs through {route}. "
+
+    return _trim(f"{prefix}{' '.join(part for part in parts if part)}".strip())
+
+
+def _best_extract(
+    question: str,
+    topic: str,
+    candidates: Sequence[dict],
+    location: Optional[str] = None,
+    search_topic: Optional[str] = None,
+    focus: Sequence[str] = (),
+    mode: str = "concept",
+    path_titles: Sequence[str] = (),
+    strict: bool = False,
+) -> Optional[str]:
+    """Pick the best candidate and return a synthesised, badge-free answer."""
+
+    best = _best_candidate(
+        question,
+        topic,
+        candidates,
+        location=location,
+        search_topic=search_topic,
+        focus=focus,
+        strict=strict,
+    )
+    if not best:
+        return None
+    return _synthesize_extract(
+        question,
+        topic,
+        str(best[1].get("extract") or ""),
+        focus=focus,
+        mode=mode,
+        path_titles=path_titles,
+    )
 
 
 def _trim(text: str) -> str:
@@ -472,50 +654,60 @@ def _trim(text: str) -> str:
     return text[:700].rstrip() + "…"
 
 
-def _search_topics(
-    question: str, topic: str, location: Optional[str] = None
-) -> List[str]:
-    """Try the best-known article first, then the literal topic and role rephrasings."""
-    preferred = TOPIC_ALIASES.get(_normalize_title(topic), topic)
-    location = location or detect_location(question)
-    topics: List[str] = []
+def _search_plan(
+    question: str,
+    topic: str,
+    location: Optional[str] = None,
+    limit: int = 6,
+    use_graph: bool = True,
+):
+    """Resolve multi-search phrases and the concept path behind a question."""
 
-    if location:
-        # "Submit Vehicle Registration Renewal in India" is a poor article
-        # title, while "vehicle registration in India" finds the right page.
-        core = re.sub(
-            r"\b(?:submit|submission|renew|renewal|apply|application|file|filing|"
-            r"complete|finish|book|schedule|create|setup|set up|task|form)\b",
-            " ",
-            topic,
-            flags=re.I,
-        )
-        core = _normalize_title(core)
-        if len(core) >= 3:
-            topics.extend([f"{core} rules in {location}", f"{core} in {location}"])
-        topics.extend([f"{topic} in {location}"])
+    from query_planner import plan as build_plan
 
-    topics.append(preferred)
-    if preferred != topic and topic not in topics:
-        topics.append(topic)
-    match = re.search(
-        r"\b(president|prime minister|king|queen|chancellor)\s+of\s+([a-z][\w\s-]+)",
-        str(question or "").lower(),
+    return build_plan(
+        question,
+        topic=topic,
+        location=location,
+        limit=limit,
+        use_graph=use_graph,
     )
-    if match:
-        role, country = match.group(1), match.group(2).strip(" .,")
-        if role == "president":
-            topics.append(f"head of state of {country}")
-        elif role in ("prime minister", "chancellor"):
-            topics.append(f"head of government of {country}")
-    return [value for index, value in enumerate(topics) if value and value not in topics[:index]]
+
+
+def _search_topics(
+    question: str, topic: str, location: Optional[str] = None, plan=None
+) -> List[str]:
+    """Return several focused searches, including multi-word combinations."""
+
+    if plan is None:
+        plan = _search_plan(question, topic, location)
+    return list(plan.searches)
 
 
 def _evidence_for_topic(
-    question: str, topic: str, location: Optional[str] = None
+    question: str,
+    topic: str,
+    location: Optional[str] = None,
+    plan=None,
+    strict: bool = False,
+    synthesize: bool = True,
+    use_graph: bool = True,
+    stop_on_exact: bool = False,
+    stop_on_strong: bool = False,
+    limit: int = 6,
 ) -> Tuple[Optional[str], Optional[str]]:
-    location = location or detect_location(question)
-    for candidate_topic in _search_topics(question, topic, location):
+    """Best-of-N across every search instead of taking the first successful hit."""
+
+    if plan is None:
+        plan = _search_plan(
+            question, topic, location, limit=limit, use_graph=use_graph
+        )
+    location = plan.resolved_location or location or detect_location(question)
+    topic_key = _normalize_title(topic)
+    preferred_key = _normalize_title(TOPIC_ALIASES.get(topic_key, ""))
+
+    best: Optional[Tuple[float, dict]] = None
+    for candidate_topic in _search_topics(question, topic, location, plan=plan):
         candidates = _search(candidate_topic)
         # Only location-specific searches need a location filter. A generic
         # article such as "Financial management" still answers the question
@@ -528,35 +720,69 @@ def _evidence_for_topic(
                     location, f"{item.get('title') or ''} {(item.get('extract') or '')[:500]}"
                 )
             ]
-        extract = _best_extract(
-            question, topic, candidates, location=location, search_topic=candidate_topic
+        scored = _best_candidate(
+            question,
+            topic,
+            candidates,
+            location=location,
+            search_topic=candidate_topic,
+            focus=plan.focus,
+            strict=strict,
         )
-        if extract:
-            title = next(
-                (str(item.get("title") or "") for item in candidates if item.get("extract") == extract),
-                str(candidates[0].get("title") or "") if candidates else None,
-            )
-            return title or None, extract
-    return None, None
+        if scored and (best is None or scored[0] > best[0]):
+            best = scored
+            # An exact article is decisive; further searches would only add
+            # latency and risk replacing the topic with a parenthetical page.
+            if stop_on_exact:
+                found_title = scored[1].get("title")
+                found_key = _normalize_title(found_title)
+                if (
+                    _is_exact_title(found_title, topic)
+                    or (preferred_key and found_key == preferred_key)
+                ):
+                    break
+            # Support checks are internal. Once one result is clearly about the
+            # topic, extra searches only slow the visible reply down.
+            if stop_on_strong and scored[0] >= STRONG_EVIDENCE_SCORE:
+                break
+
+    if not best:
+        return None, None
+
+    candidate = best[1]
+    title = str(candidate.get("title") or "") or None
+    extract = str(candidate.get("extract") or "")
+    if synthesize:
+        extract = _synthesize_extract(
+            question,
+            topic,
+            extract,
+            focus=plan.focus,
+            mode=plan.mode,
+            path_titles=plan.path_titles,
+        )
+    return title, extract or None
 
 
 def answer(question: str, location: Optional[str] = None) -> Optional[str]:
-    """Return a clean Wikipedia-backed answer when local routing found nothing."""
+    """Return a clean encyclopedia-backed answer when local routing declined."""
     if PROCEDURAL_QUESTION.search(strip_leading_fillers(question)):
         return None
     topic = topic_phrase(question)
     if len(topic) < 3 or len(topic.split()) > 8:
         return None
-    resolved_location = resolve_location(location) if location else detect_location(question)
-    key = f"{topic.lower()}|{resolved_location or ''}"
+    plan = _search_plan(question, topic, location, limit=5)
+    key = f"{question.lower()}|{topic.lower()}|{plan.resolved_location or ''}"
     if key not in CACHE:
-        _, extract = _evidence_for_topic(question, topic, resolved_location)
-        CACHE[key] = _trim(extract) if extract else ""
+        _, extract = _evidence_for_topic(
+            question, topic, plan.resolved_location, plan=plan, stop_on_exact=True
+        )
+        CACHE[key] = extract or ""
     return CACHE[key] or None
 
 
 def concept_answer(question: str, location: Optional[str] = None) -> Optional[str]:
-    """Answer a definition from the exact current article, when one exists.
+    """Answer a definition from an exact current article, synthesised in chat.
 
     This is deliberately stricter than ``answer()``. A short question such as
     "mode" has several meanings, so a loosely related article must not replace
@@ -569,35 +795,24 @@ def concept_answer(question: str, location: Optional[str] = None) -> Optional[st
     topic = topic_phrase(question)
     if len(topic) < 3 or len(topic.split()) > 8:
         return None
-    resolved_location = resolve_location(location) if location else detect_location(question)
-    key = f"concept|{topic.lower()}|{resolved_location or ''}"
+    plan = _search_plan(question, topic, location, limit=2)
+    key = f"concept|{question.lower()}|{topic.lower()}|{plan.resolved_location or ''}"
     if key in CACHE:
         return CACHE[key] or None
 
-    exact_key = _normalize_title(topic)
-    extract = ""
-    for candidate_topic in _search_topics(question, topic, resolved_location):
-        candidates = _search(candidate_topic)
-        # A remembered location must not hide a general definition. Filter only
-        # the location-specific search phrases; "Strategy" stays available.
-        if resolved_location and resolved_location.lower() in candidate_topic.lower():
-            candidates = [
-                item
-                for item in candidates
-                if location_matches(
-                    resolved_location,
-                    f"{item.get('title') or ''} {(item.get('extract') or '')[:500]}",
-                )
-            ]
-        for item in candidates:
-            if _normalize_title(item.get("title") or "") == exact_key:
-                extract = _trim(str(item.get("extract") or ""))
-                break
-        if extract:
-            break
-
-    CACHE[key] = extract
-    return extract or None
+    # A remembered location belongs to rules and completion guidance, not to a
+    # plain definition. Keep the exact article available even when one of the
+    # generated searches is location-flavoured.
+    _, extract = _evidence_for_topic(
+        question,
+        topic,
+        None,
+        plan=plan,
+        strict=True,
+        stop_on_exact=True,
+    )
+    CACHE[key] = extract or ""
+    return CACHE[key] or None
 
 
 def evidence(
@@ -615,7 +830,15 @@ def evidence(
     if len(subject) < 3 or len(subject.split()) > 8:
         return Evidence(subject, None, None, (), False)
 
-    title, extract = _evidence_for_topic(question, subject, location)
+    title, extract = _evidence_for_topic(
+        question,
+        subject,
+        location,
+        synthesize=False,
+        use_graph=False,
+        stop_on_strong=True,
+        limit=2,
+    )
     if not extract:
         return Evidence(subject, title, None, (), False)
 

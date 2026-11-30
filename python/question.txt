@@ -1,0 +1,3 @@
+# Put one question here and run: python python/ask_question.py
+# The router plans several multi-word searches and follows concept links.
+How does entropy relate to information?
