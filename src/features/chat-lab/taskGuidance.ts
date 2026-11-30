@@ -343,9 +343,22 @@ const resolveMutationTask = (
   return findTaskInHistory(history, tasks);
 };
 
+/** The one-line reply that asks the user for a missing mutation value. */
+const pendingMutationPrefix = (history: ChatHistoryTurnLike[]): string | null => {
+  const latest = history[history.length - 1]?.answer ?? '';
+  const answer = clean(latest);
+  if (/^What category should I set for\b/i.test(answer)) return 'change category';
+  if (/^What priority should I set for\b/i.test(answer)) return 'change priority';
+  if (/^What time should I set for\b/i.test(answer)) return 'change time';
+  if (/^What date should I set for\b/i.test(answer)) return 'change due date';
+  if (/^Should .+ be marked complete or active\?$/i.test(answer)) return 'mark';
+  return null;
+};
+
 /**
  * Handles follow-ups such as "ok change priority to high" after the user has
- * just asked about a task. These are workspace edits, not encyclopedia topics.
+ * just asked about a task. A bare "home" immediately after a category question
+ * is treated the same way, so it never falls through to encyclopedia routing.
  */
 export const findTaskMutation = (
   question: string,
@@ -353,8 +366,12 @@ export const findTaskMutation = (
   history: ChatHistoryTurnLike[] = [],
   now: Date = new Date()
 ): TaskMutation | null => {
-  const text = clean(question);
-  if (!MUTATION_START.test(text) || !tasks.length) return null;
+  const original = clean(question);
+  if (!tasks.length) return null;
+
+  const pending = MUTATION_START.test(original) ? null : pendingMutationPrefix(history);
+  const text = pending ? `${pending} ${original}` : original;
+  if (!MUTATION_START.test(text)) return null;
 
   const match = MUTATION_FIELDS.map((entry) => ({ ...entry, found: entry.pattern.exec(text) }))
     .filter((entry) => entry.found)

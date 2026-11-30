@@ -92,6 +92,22 @@ describe('taskGuidance', () => {
     expect(mutation?.reply).toContain('priority to high');
   });
 
+  it('completes a pending category clarification from a bare answer', () => {
+    const mutation = findTaskMutation(
+      'home',
+      [task],
+      [
+        {
+          question: 'change category',
+          answer: 'What category should I set for “Draft spec” — personal, home, or work?',
+        },
+      ]
+    );
+    expect(mutation?.task?.id).toBe('t1');
+    expect(mutation?.patch).toEqual({ category: 'home' });
+    expect(mutation?.reply).toContain('category to home');
+  });
+
   it('does not treat a field value as a task-name match', () => {
     const other: SampleTask = {
       id: 't2',

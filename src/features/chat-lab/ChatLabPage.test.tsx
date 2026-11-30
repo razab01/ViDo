@@ -242,7 +242,7 @@ describe('ChatLabPage', () => {
         title: 'Call plumber',
         dueDate: '2030-12-03',
         state: 'active',
-        category: 'home',
+        category: 'personal',
         createdAt: '2030-11-01',
       },
       {
@@ -257,22 +257,36 @@ describe('ChatLabPage', () => {
     const listReply = [
       'You have 3 active tasks:',
       '1. “Draft spec” — active; due 2030-12-01; category work.',
-      '2. “Call plumber” — active; due 2030-12-03; category home.',
+      '2. “Call plumber” — active; due 2030-12-03; category personal.',
       '3. “Review budget” — active; category work.',
     ].join('\n');
     const statusReply = '“Call plumber” is active. Due 2030-12-03.';
+    const onUpdateTask = vi.fn();
     mockedAnswer.mockResolvedValueOnce(listReply).mockResolvedValueOnce(statusReply);
 
-    render(<ChatLabPage tasks={tasks} />);
+    render(<ChatLabPage tasks={tasks} onUpdateTask={onUpdateTask} />);
     await screen.findByText('Start a conversation');
 
     sendMessage('ok tell me all task I have');
-    await screen.findByText('2. “Call plumber” — active; due 2030-12-03; category home.');
+    await screen.findByText('2. “Call plumber” — active; due 2030-12-03; category personal.');
 
     sendMessage('tell me about 2nd one');
     await waitFor(() => {
       expect(screen.getByText(statusReply)).toBeInTheDocument();
     });
+
+    sendMessage('change category');
+    await screen.findByText(
+      'What category should I set for “Call plumber” — personal, home, or work?'
+    );
+
+    sendMessage('home');
+    await waitFor(() => {
+      expect(screen.getByText('Updated “Call plumber” category to home.')).toBeInTheDocument();
+    });
+    expect(onUpdateTask).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 't2', category: 'home' })
+    );
     expect(mockedAnswer).toHaveBeenCalledTimes(2);
     expect(mockedAnswer.mock.calls[1][0].question).toContain('Call plumber');
     expect(mockedClassify).not.toHaveBeenCalled();
