@@ -65,7 +65,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
         {pendingCount > 0 && (
           <span
             data-testid="notification-badge"
-            className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-[var(--accent)] text-white text-[10px] font-bold rounded-full flex items-center justify-center shadow-xs animate-pulse"
+            className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-[var(--accent)] text-[var(--on-accent)] text-[10px] font-bold rounded-full flex items-center justify-center shadow-xs animate-pulse"
           >
             {pendingCount}
           </span>
@@ -125,7 +125,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
                         type="button"
                         disabled={isProcessing || isLoading}
                         onClick={() => handleAction(inv.id, true)}
-                        className="px-3 py-1.5 rounded-md bg-[var(--accent)] text-white text-xs font-medium hover:opacity-95 shadow-2xs transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                        className="px-3 py-1.5 rounded-md bg-[var(--accent)] text-[var(--on-accent)] text-xs font-medium hover:opacity-95 shadow-2xs transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
                       >
                         <Check className="w-3.5 h-3.5" />
                         <span>{isProcessing ? 'Accepting...' : 'Accept'}</span>

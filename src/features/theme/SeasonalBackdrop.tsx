@@ -61,21 +61,23 @@ export const SceneArtwork: React.FC<SceneArtworkProps> = ({
                 : 1.6,
       ),
     );
-    // The blue-sea and aurora studies match their references: linear output,
-    // no tone map, no shadow map. Every other world keeps the existing treatment.
-    renderer.outputColorSpace =
-      blueSea || auroraNight ? THREE.LinearSRGBColorSpace : THREE.SRGBColorSpace;
-    renderer.toneMapping =
-      blueSea || auroraNight ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = blueSea || auroraNight
+    // The blue-sea study keeps its raw linear reference output. Polar night uses
+    // the study's sRGB/ACES treatment with a moonlit shadow map; other worlds
+    // keep their existing treatment.
+    renderer.outputColorSpace = blueSea ? THREE.LinearSRGBColorSpace : THREE.SRGBColorSpace;
+    renderer.toneMapping = blueSea ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = blueSea
       ? 1
-      : desertNight
-        ? 1.2
-        : scene.daypart === 'night'
-          ? 1.05
-          : 1.18;
-    renderer.shadowMap.enabled = !compact && !blueSea && !auroraNight;
-    renderer.shadowMap.type = desertNight ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+      : auroraNight
+        ? 1.1
+        : desertNight
+          ? 1.2
+          : scene.daypart === 'night'
+            ? 1.05
+            : 1.18;
+    renderer.shadowMap.enabled = !blueSea && (!compact || auroraNight);
+    renderer.shadowMap.type =
+      desertNight || auroraNight ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 
     const world = createSceneWorld(scene.key, compact);
     let lastFrame = performance.now();

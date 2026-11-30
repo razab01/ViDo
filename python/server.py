@@ -20,6 +20,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+import converse_dpo
 import ml
 from document_text import DocumentError, extract_text
 from graph_rag import answer_with_booking
@@ -63,6 +64,7 @@ class AnswerBody(BaseModel):
     trained: Optional[dict] = None
     documents: list = []
     booking: Optional[dict] = None
+    tasks: list = []
 
 
 class DocumentBody(BaseModel):
@@ -74,6 +76,27 @@ class TranscribeBody(BaseModel):
     name: str = "voice.webm"
     content: str
     language: Optional[str] = None
+
+
+class ConversePolicyPair(BaseModel):
+    prompt: str
+    chosen: str
+    rejected: str
+    hasDocuments: bool = False
+
+
+class ConversePolicyTrainBody(BaseModel):
+    pairs: list[ConversePolicyPair]
+    epochs: int = converse_dpo.DEFAULT_EPOCHS
+    learningRate: float = converse_dpo.DEFAULT_LEARNING_RATE
+    beta: float = converse_dpo.DEFAULT_BETA
+    sftWeight: float = converse_dpo.DEFAULT_SFT_WEIGHT
+    persist: bool = False
+
+
+class ConversePolicyInferBody(BaseModel):
+    message: str
+    hasDocuments: bool = False
 
 
 MAX_AUDIO_BYTES = 12 * 1024 * 1024
@@ -125,6 +148,47 @@ def health():
     }
 
 
+@app.post("/api/python/converse-policy/train")
+def train_converse_policy(body: ConversePolicyTrainBody):
+    """Offline DPO training for Converse task-request wording.
+
+    This policy is separate from the ML Lab model registry; it only learns the
+    structured action a reworded request should take.
+    """
+    try:
+        pairs = [
+            converse_dpo.PreferencePair(
+                prompt=pair.prompt,
+                chosen=pair.chosen,
+                rejected=pair.rejected,
+                has_documents=pair.hasDocuments,
+            )
+            for pair in body.pairs
+        ]
+        metrics = converse_dpo.train(
+            pairs,
+            epochs=body.epochs,
+            learning_rate=body.learningRate,
+            beta=body.beta,
+            sft_weight=body.sftWeight,
+            persist=body.persist,
+        )
+        return {"ok": True, **metrics}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/python/converse-policy")
+def converse_policy(body: ConversePolicyInferBody):
+    """Return the server-side DPO routing decision for one Converse message."""
+    if not body.message.strip():
+        raise HTTPException(status_code=400, detail="A message is required.")
+    try:
+        return converse_dpo.infer(body.message, body.hasDocuments)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.post("/api/python/train")
 def train(body: TrainBody):
     try:
@@ -164,6 +228,7 @@ def answer(body: AnswerBody):
             body.trained,
             body.documents,
             body.booking,
+            body.tasks,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

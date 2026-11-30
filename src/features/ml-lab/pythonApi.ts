@@ -184,6 +184,23 @@ export interface PythonDocumentInput {
   text: string;
 }
 
+/** A compact workspace task record sent for status and completion guidance. */
+export interface PythonTaskInput {
+  id?: string;
+  title: string;
+  description?: string;
+  startDate?: string;
+  dueDate?: string;
+  dueTime?: string;
+  priority?: string;
+  state?: string;
+  category?: string;
+  completedAt?: string;
+  isArchived?: boolean;
+  checkpointNotes?: string[];
+  steps?: string[];
+}
+
 /** A plan item Graph RAG extracted from the active document or message. */
 export interface PythonPlanTask {
   title: string;
@@ -225,6 +242,7 @@ export interface PythonAnswerInput {
   } | null;
   documents?: PythonDocumentInput[];
   booking?: PythonBookingState | null;
+  tasks?: PythonTaskInput[];
 }
 
 interface PythonAnswerResponse {
@@ -244,6 +262,34 @@ export interface PythonTranscription {
   language?: string | null;
   duration?: number | null;
   model?: string;
+}
+
+export type ConversePolicyAction = 'create_task' | 'book_plan' | 'answer';
+
+export interface ConversePolicyResult {
+  action: ConversePolicyAction;
+  confidence: number;
+  scores: Record<ConversePolicyAction, number>;
+  canonicalPrompt: string;
+  source: 'dpo';
+}
+
+export interface ConversePolicyPair {
+  prompt: string;
+  chosen: ConversePolicyAction;
+  rejected: ConversePolicyAction;
+  hasDocuments?: boolean;
+}
+
+export interface ConversePolicyTrainingResult {
+  ok: boolean;
+  pairs: number;
+  epochs: number;
+  beta: number;
+  learningRate: number;
+  sftWeight: number;
+  loss: number;
+  preferenceAccuracy: number;
 }
 
 const toBase64 = (bytes: Uint8Array): string => {
@@ -274,6 +320,35 @@ export async function transcribeAudioWithPython(
     { name, content: toBase64(new Uint8Array(await blob.arrayBuffer())) },
     180000
   );
+}
+
+/**
+ * Ask the server-side offline DPO policy which action a reworded request wants.
+ * The caller keeps deterministic routing as a hard gate if this is unavailable.
+ */
+export async function classifyConverseIntent(
+  message: string,
+  hasDocuments = false
+): Promise<ConversePolicyResult> {
+  return post<ConversePolicyResult>(
+    '/converse-policy',
+    { message, hasDocuments },
+    5000
+  );
+}
+
+/** Optional offline preference training; no browser-side numeric inference. */
+export async function trainConversePolicy(
+  pairs: ConversePolicyPair[],
+  options: {
+    epochs?: number;
+    learningRate?: number;
+    beta?: number;
+    sftWeight?: number;
+    persist?: boolean;
+  } = {}
+): Promise<ConversePolicyTrainingResult> {
+  return post<ConversePolicyTrainingResult>('/converse-policy/train', { pairs, ...options }, 180000);
 }
 
 export async function answerWithPython(

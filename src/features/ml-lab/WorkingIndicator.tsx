@@ -40,7 +40,7 @@ export const TrainingProgress: React.FC<TrainingProgressProps> = ({ progress, de
       <div className="flex items-center gap-3.5">
         <div className="relative flex h-11 w-11 shrink-0 items-center justify-center">
           <span className="absolute inset-0 rounded-full bg-[var(--accent-soft)] animate-ping opacity-70" />
-          <span className="relative flex h-10 w-10 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-lg">
+          <span className="relative flex h-10 w-10 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--on-accent)] shadow-lg">
             <Loader2 className="h-5 w-5 animate-spin" />
           </span>
         </div>

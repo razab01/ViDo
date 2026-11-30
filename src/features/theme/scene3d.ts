@@ -1875,7 +1875,7 @@ function buildAntarcticDay(context: WorldContext, camera: THREE.PerspectiveCamer
 }
 
 /* -------------------------------------------------------------------------
-   Winter night: a port of the "Antarctica under the aurora" study. The sky,
+   Winter night: a port of the "Antarctica, polar night" study. The sky, moon,
    aurora, and bay reflection share one ray shader, the ice sheet is the same
    420-unit height field, and the camera keeps orbiting without any written
    controls, captions, or labels. Aurora intensity is fixed at 38%, and motion
@@ -1883,15 +1883,16 @@ function buildAntarcticDay(context: WorldContext, camera: THREE.PerspectiveCamer
    ------------------------------------------------------------------------- */
 
 const AURORA_NIGHT_INTENSITY = 0.38;
+const AURORA_NIGHT_MOON = new THREE.Vector3(-0.6, 0.32, -0.73).normalize();
 const AURORA_NIGHT_START = {
-  target: new THREE.Vector3(0, 14, -5),
-  theta: 0.25,
-  phi: 1.42,
-  radius: 105,
+  target: new THREE.Vector3(-8, 9, -5),
+  theta: 0.3,
+  phi: 1.4,
+  radius: 88,
 };
 
 const AURORA_NIGHT_SKY_GLSL = `
-uniform float t,ai;
+uniform float t,ai;uniform vec3 mo;
 float hsh(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float nz(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hsh(i),hsh(i+vec2(1.,0.)),f.x),mix(hsh(i+vec2(0.,1.)),hsh(i+vec2(1.,1.)),f.x),f.y);}
 float fb(vec2 p){return .5*nz(p)+.25*nz(p*2.03+7.)+.125*nz(p*4.1+3.);}
@@ -1906,14 +1907,16 @@ vec3 aurora(vec3 d){float a=atan(d.x+1e-5,-d.z),e=d.y,w=.35+.65*smoothstep(-.3,1
   col=mix(col,vec3(1.,.3,.5),smoothstep(.75,1.,v)*.5);
   c+=(col*body*ray*ray2+vec3(.5,1.,.7)*edge*ray*.35)*pa*w*(1.-fk*.2);}
  return c*ai*smoothstep(0.,.06,e)*1.5*(1.+.15*sin(t*.5));}
-vec3 skyCol(vec3 d){float y=max(d.y,0.);vec3 c=mix(vec3(.02,.05,.09),vec3(.003,.006,.02),pow(y,.5))+vec3(0.,.08,.06)*exp(-abs(d.y)*8.);
+vec3 skyCol(vec3 d){float y=max(d.y,0.);vec3 c=mix(vec3(.02,.06,.1),vec3(.003,.007,.022),pow(y,.5))+vec3(0.,.07,.06)*exp(-abs(d.y)*9.);
  for(int i=0;i<2;i++){float s=170.-float(i)*90.;vec3 p=d*s,id=floor(p);float hh=fract(sin(dot(id,vec3(12.9898,78.233,45.164)))*43758.5453);
   float b=step(.986+.009*float(i),hh)*smoothstep(.35,0.,length(fract(p)-.5));
   c+=mix(vec3(.7,.8,1.),vec3(1.,.85,.65),fract(hh*97.))*b*(.55+.45*sin(t*3.+hh*600.))*(1.1+float(i))*smoothstep(-.02,.1,d.y);}
  vec3 nn=normalize(vec3(.2,.9,.4)),t1=normalize(cross(nn,vec3(0.,1.,0.))),t2=cross(nn,t1);float bb=dot(d,nn),a=atan(dot(d,t2),dot(d,t1));
  float mw=exp(-bb*bb*14.)*(.35+.9*fb(vec2(a*4.,bb*14.)))*(1.-.6*smoothstep(.55,.8,fb(vec2(a*7.+3.,bb*30.))));
  c+=mix(vec3(.55,.62,.9),vec3(.95,.8,.6),fb(vec2(a*3.,bb*8.)))*mw*.45*smoothstep(-.05,.15,d.y);
- return c+aurora(d);}
+ float m=dot(d,mo);vec3 mu=normalize(cross(mo,vec3(0.,1.,0.))),mv=cross(mo,mu);
+  c+=vec3(.95,.97,1.)*smoothstep(.99955,.99965,m)*(.7+.3*fb(vec2(dot(d,mu),dot(d,mv))*900.))*1.7+vec3(.5,.65,1.)*(pow(max(m,0.),60.)*.16+pow(max(m,0.),900.)*.5);
+  return c+aurora(d);}
 `;
 
 function auroraNightHash(x: number, z: number): number {
@@ -1998,7 +2001,11 @@ function auroraNightBumpTexture(context: WorldContext): THREE.CanvasTexture {
 }
 
 function auroraNightSkyAndWater(context: WorldContext, timeUniform: { value: number }): void {
-  const uniforms = { t: timeUniform, ai: { value: AURORA_NIGHT_INTENSITY } };
+  const uniforms = {
+    t: timeUniform,
+    ai: { value: AURORA_NIGHT_INTENSITY },
+    mo: { value: AURORA_NIGHT_MOON },
+  };
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(1500, 32, 16),
     new THREE.ShaderMaterial({
@@ -2025,9 +2032,9 @@ void main(){gl_FragColor=vec4(skyCol(normalize(v)),1.);}`,
         'varying vec3 wp;void main(){wp=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);}',
       fragmentShader: `precision highp float;varying vec3 wp;${AURORA_NIGHT_SKY_GLSL}
 void main(){vec3 V=normalize(cameraPosition-wp);vec2 q=wp.xz*.6+vec2(t*.08,t*.05);float e=.1,d0=fb(q);
- vec3 N=normalize(vec3((d0-fb(q+vec2(e,0.)))*.5,1.,(d0-fb(q+vec2(0.,e)))*.5));
+ vec3 N=normalize(vec3((d0-fb(q+vec2(e,0.)))*.45,1.,(d0-fb(q+vec2(0.,e)))*.45));
  float fr=.25+.75*pow(1.-max(dot(N,V),0.),3.);vec3 R=reflect(-V,N);R.y=abs(R.y);
- gl_FragColor=vec4(mix(vec3(0.,.02,.035),skyCol(R),fr),1.);}`,
+ gl_FragColor=vec4(mix(vec3(0.,.025,.045),skyCol(R),fr),1.);}`,
     }),
   );
   (bay.material as THREE.ShaderMaterial).toneMapped = false;
@@ -2058,34 +2065,50 @@ function auroraNightTerrain(context: WorldContext): void {
         (0.82 - normal.getY(index)) * 4 + (auroraNightFbm(x * 0.1, z * 0.1) - 0.5) * 0.8,
       ),
     );
-    const base = y < 0 ? [0.05, 0.12, 0.2] : [0.8 + 0.15 * brightness, 0.88 + 0.1 * brightness, 1];
-    colors[index * 3] = base[0] * (1 - shade) + 0.2 * shade;
-    colors[index * 3 + 1] = base[1] * (1 - shade) + 0.22 * shade;
-    colors[index * 3 + 2] = base[2] * (1 - shade) + 0.27 * shade;
+    const base = y < 0 ? [0.04, 0.1, 0.16] : [0.78 + 0.15 * brightness, 0.86 + 0.1 * brightness, 0.98];
+    colors[index * 3] = base[0] * (1 - shade) + 0.17 * shade;
+    colors[index * 3 + 1] = base[1] * (1 - shade) + 0.19 * shade;
+    colors[index * 3 + 2] = base[2] * (1 - shade) + 0.24 * shade;
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  context.world.add(
-    new THREE.Mesh(
-      geometry,
-      new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.8,
-        bumpMap: auroraNightBumpTexture(context),
-        bumpScale: 0.5,
-      }),
-    ),
+  const terrain = new THREE.Mesh(
+    geometry,
+    new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.7,
+      bumpMap: auroraNightBumpTexture(context),
+      bumpScale: 0.5,
+    }),
   );
+  terrain.receiveShadow = true;
+  terrain.castShadow = true;
+  context.world.add(terrain);
 }
 
 function auroraNightLights(context: WorldContext): void {
-  const hemisphere = new THREE.HemisphereLight(0x2a4f80, 0x0a1220, 0.55);
-  const star = new THREE.DirectionalLight(0x9bb8ff, 0.4);
-  const auroraLight = new THREE.DirectionalLight(0x4cffa8, 0.9);
-  star.position.set(-40, 60, 50);
+  const hemisphere = new THREE.HemisphereLight(0x27508a, 0x0a1220, 0.5);
+  const moon = new THREE.DirectionalLight(0xbcd4ff, 1.7);
+  moon.position.copy(AURORA_NIGHT_MOON).multiplyScalar(200).add(new THREE.Vector3(-15, 0, -8));
+  moon.target.position.set(-15, 0, -8);
+  moon.castShadow = true;
+  moon.shadow.mapSize.set(context.compact ? 1024 : 2048, context.compact ? 1024 : 2048);
+  moon.shadow.bias = -0.0005;
+  moon.shadow.normalBias = 0.05;
+  const shadowCamera = moon.shadow.camera as THREE.OrthographicCamera;
+  shadowCamera.left = -60;
+  shadowCamera.bottom = -60;
+  shadowCamera.right = 60;
+  shadowCamera.top = 60;
+  shadowCamera.near = 10;
+  shadowCamera.far = 500;
+  shadowCamera.updateProjectionMatrix();
+
+  // Moon key and cool fill stay as authored; the aurora remains fixed at 38%.
+  const auroraLight = new THREE.DirectionalLight(0x4cffa8, 0.5);
   auroraLight.position.set(0, 50, -100);
-  context.world.add(hemisphere, star, auroraLight);
+  context.world.add(hemisphere, moon, moon.target, auroraLight);
   context.update.push((time) => {
-    hemisphere.intensity = 0.3 + 0.25 * AURORA_NIGHT_INTENSITY;
+    hemisphere.intensity = 0.35 + 0.2 * AURORA_NIGHT_INTENSITY;
     auroraLight.color.setHSL(
       0.4 + 0.07 * Math.sin(time * 0.2),
       0.9,
@@ -2093,7 +2116,7 @@ function auroraNightLights(context: WorldContext): void {
       THREE.LinearSRGBColorSpace,
     );
     auroraLight.intensity =
-      0.12 + (0.7 + 0.25 * Math.sin(time * 0.6)) * AURORA_NIGHT_INTENSITY;
+      0.1 + (0.45 + 0.2 * Math.sin(time * 0.6)) * AURORA_NIGHT_INTENSITY;
   });
 }
 
@@ -2109,6 +2132,7 @@ function auroraNightPart(
   mesh.scale.set(...scale);
   mesh.position.set(...position);
   if (rotation) mesh.rotation.set(...rotation);
+  mesh.castShadow = true;
   group.add(mesh);
   return mesh;
 }
@@ -2405,6 +2429,7 @@ function buildAntarcticAuroraNight(context: WorldContext, camera: THREE.Perspect
     );
     iceberg.scale.set(size, size * 0.8, size);
     iceberg.position.set(x, size * 0.3, z);
+    iceberg.castShadow = true;
     context.world.add(iceberg);
     return { iceberg, baseY: size * 0.3 };
   });
@@ -5756,8 +5781,8 @@ export function createSceneWorld(key: SceneKey, compact: boolean): SceneWorld {
     // The reference uses exponential haze, not the linear fog of the other worlds.
     scene.fog = new THREE.FogExp2(0xbcdcec, 0.0018);
   } else if (auroraNight) {
-    // The aurora study fades its 420-unit ice sheet into the same dark teal.
-    scene.fog = new THREE.FogExp2(0x052729, 0.0038);
+    // The polar-night study fades its 420-unit ice sheet into the same deep teal.
+    scene.fog = new THREE.FogExp2(0x06202a, 0.0036);
   } else {
     scene.fog = new THREE.Fog(
       new THREE.Color(fogColor),
@@ -5769,7 +5794,7 @@ export function createSceneWorld(key: SceneKey, compact: boolean): SceneWorld {
     blueSea || auroraNight ? 55 : antarcticDay ? 42 : desertNight ? 55 : rainy ? 44 : 38,
     1,
     blueSea || desertNight || auroraNight ? 0.5 : 0.1,
-    blueSea || auroraNight ? 4000 : desertNight ? 3000 : 240,
+    blueSea ? 4000 : desertNight || auroraNight ? 3000 : 240,
   );
   if (auroraNight) {
     // Match the study's opening orbit before the first animation frame.
@@ -5806,17 +5831,7 @@ export function createSceneWorld(key: SceneKey, compact: boolean): SceneWorld {
       THREE.ColorManagement.enabled = managedColors;
     }
   }
-  if (auroraNight) {
-    // The aurora study is likewise authored in raw linear values; keep its
-    // shader colours untouched while every other scene stays colour-managed.
-    const managedColors = THREE.ColorManagement.enabled;
-    THREE.ColorManagement.enabled = false;
-    try {
-      buildAntarcticAuroraNight(context, camera);
-    } finally {
-      THREE.ColorManagement.enabled = managedColors;
-    }
-  }
+  if (auroraNight) buildAntarcticAuroraNight(context, camera);
   if (desertNight) buildDesertNight(context, camera);
   if (key === 'rainy-day') buildRainforest(context, false, camera);
   if (key === 'rainy-night') buildRainforest(context, true, camera);

@@ -292,7 +292,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 type="button"
                 aria-pressed={period === option}
                 onClick={() => setPeriod(option)}
-                className={`capitalize ${period === option ? 'bg-[var(--accent)] text-white' : ''}`}
+                className={`capitalize ${period === option ? 'bg-[var(--accent)] text-[var(--on-accent)]' : ''}`}
               >
                 {option}
               </button>

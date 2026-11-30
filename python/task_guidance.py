@@ -1,0 +1,428 @@
+"""Task status and completion guidance for Converse.
+
+This module reads the workspace tasks the client sends with a chat turn. It is
+deterministic: the workspace owns the real task records, this layer only reads
+them. Completion guidance may consult the shared concept graph and an online
+lookup, but both are evidence only. If either is unavailable, the answer still
+stands on the task's own description, checkpoints and flowchart steps.
+
+Visible replies never expose engine names, source badges, local paths or
+metadata. The internet check is internal enrichment, not a citation in chat.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import date
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import concept_graph
+import wikipedia
+
+# A booking instruction is a write request, never a task-status read.
+_BOOKING_START = re.compile(
+    r"^\s*(?:(?:please\s+)?(?:book|schedule|create|add|set\s*up|remind\s+me)\b)",
+    re.I,
+)
+_TASK_NOUN = re.compile(
+    r"\b(?:task|tasks|to-?do|todos?|checklist|errand|errands|deadline|deadlines)\b",
+    re.I,
+)
+_REFERENCE = re.compile(r"\b(?:it|this|that|my|mine|last|previous|current)\b", re.I)
+_STATUS = re.compile(
+    r"\b(?:update|updates|status|progress|state|due|deadline|when|completed|"
+    r"complete|finished|done|overdue|upcoming|today|show|list|which|what|"
+    r"tell\s+me\s+about)\b",
+    re.I,
+)
+_HELP = re.compile(
+    r"\b(?:how|steps?|guide|complete|finish|get\s+done|work\s+on|next|help|tutorial)\b",
+    re.I,
+)
+_BADGE_START = re.compile(
+    r"^\s*(?:Wikipedia|arXiv|Source|Engine|Local|Python)\s*:\s*",
+    re.I,
+)
+_SOURCE_NAME = re.compile(r"\b(?:Wikipedia|arXiv)\b", re.I)
+_URL = re.compile(r"https?://\S+")
+_WHITESPACE = re.compile(r"\s+")
+
+_STOP_WORDS = {
+    "about", "active", "all", "an", "and", "any", "are", "book", "can",
+    "checklist", "complete", "completed", "deadline", "deadlines", "do",
+    "does", "done", "due", "errand", "errands", "finish", "finished", "for",
+    "from", "get", "give", "help", "how", "is", "it", "latest", "list",
+    "me", "my", "next", "of", "on", "or", "overdue", "progress", "show",
+    "state", "status", "steps", "task", "tasks", "tell", "that", "the",
+    "this", "to", "today", "todo", "todos", "update", "updates", "upcoming",
+    "was", "what", "when", "which", "who", "with", "work", "working", "you",
+}
+
+
+def _clean_text(value: Any) -> str:
+    return _WHITESPACE.sub(" ", str(value or "")).strip()
+
+
+def _tokens(text: Any) -> set[str]:
+    return {
+        token
+        for token in re.findall(r"[a-z0-9]+", str(text or "").lower())
+        if len(token) > 2 and token not in _STOP_WORDS
+    }
+
+
+def wants_guidance(question: str, tasks: Sequence[dict]) -> bool:
+    """Return True only for task reads, not for creating or booking tasks."""
+
+    text = _clean_text(question)
+    if not text or not tasks or _BOOKING_START.match(text):
+        return False
+    mentions_task = (
+        bool(_TASK_NOUN.search(text))
+        or bool(_REFERENCE.search(text))
+        or select_task(text, tasks) is not None
+    )
+    return mentions_task and bool(_STATUS.search(text) or _HELP.search(text))
+
+
+def normalise_tasks(tasks: Optional[Sequence[dict]]) -> List[dict]:
+    """Keep only task fields the answer engine is allowed to read."""
+
+    result: List[dict] = []
+    for raw in list(tasks or []):
+        if not isinstance(raw, dict):
+            continue
+        task = {
+            "id": _clean_text(raw.get("id")),
+            "title": _clean_text(raw.get("title")),
+            "description": _clean_text(raw.get("description")),
+            "startDate": _clean_text(raw.get("startDate")),
+            "dueDate": _clean_text(raw.get("dueDate")),
+            "dueTime": _clean_text(raw.get("dueTime")),
+            "priority": _clean_text(raw.get("priority")),
+            "state": _clean_text(raw.get("state")) or "active",
+            "category": _clean_text(raw.get("category")),
+            "completedAt": _clean_text(raw.get("completedAt")),
+            "isArchived": bool(raw.get("isArchived")),
+        }
+        notes = raw.get("checkpointNotes")
+        if isinstance(notes, list):
+            task["checkpointNotes"] = [_clean_text(note) for note in notes if _clean_text(note)][:8]
+        steps = raw.get("steps")
+        if isinstance(steps, list):
+            task["steps"] = [_clean_text(step) for step in steps if _clean_text(step)][:10]
+        if task["title"]:
+            result.append(task)
+    return result
+
+
+def select_task(question: str, tasks: Sequence[dict]) -> Optional[dict]:
+    """Resolve the task named in a question without guessing from generic words."""
+
+    query_tokens = _tokens(question)
+    lower_question = str(question or "").lower()
+    best: Optional[Tuple[int, dict]] = None
+    for task in tasks:
+        title = _clean_text(task.get("title"))
+        title_tokens = _tokens(title)
+        if not title_tokens:
+            continue
+        overlap = query_tokens & title_tokens
+        score = len(overlap) * 12
+        if title.lower() in lower_question:
+            score += 100
+        score += min(3, len(query_tokens & _tokens(task.get("description"))))
+        if score > 0 and (best is None or score > best[0]):
+            best = (score, task)
+    if best and (best[0] >= 12 or best[1]["title"].lower() in lower_question):
+        return best[1]
+
+    visible = [task for task in tasks if not task.get("isArchived")]
+    if len(visible) == 1 and _REFERENCE.search(str(question or "")):
+        return visible[0]
+    return None
+
+
+def _date_label(task: dict) -> str:
+    due = _clean_text(task.get("dueDate"))
+    if not due:
+        return ""
+    time = _clean_text(task.get("dueTime"))
+    return f" due {due}{f' at {time}' if time else ''}"
+
+
+def _task_summary(task: dict) -> str:
+    title = _clean_text(task.get("title"))
+    state = "complete" if task.get("state") == "completed" else "active"
+    return f"“{title}” ({state}{_date_label(task)})"
+
+
+def _due_date(task: dict, reference_date: date) -> Optional[date]:
+    value = _clean_text(task.get("dueDate"))
+    try:
+        return date.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def status_answer(
+    question: str,
+    tasks: Sequence[dict],
+    reference_date: Optional[date] = None,
+) -> str:
+    """Answer status and progress reads from the workspace task records."""
+
+    today = reference_date or date.today()
+    visible = [task for task in tasks if not task.get("isArchived")]
+    active = [task for task in visible if task.get("state") != "completed"]
+    completed = [task for task in visible if task.get("state") == "completed"]
+    lower = str(question or "").lower()
+    selected = select_task(question, visible)
+
+    if selected:
+        state = "complete" if selected.get("state") == "completed" else "active"
+        parts = [f"“{_clean_text(selected.get('title'))}” is {state}."]
+        if selected.get("dueDate"):
+            due_time = _clean_text(selected.get("dueTime"))
+            time_part = f" at {due_time}" if due_time else ""
+            parts.append(f"Due {_clean_text(selected.get('dueDate'))}{time_part}.")
+        if selected.get("priority"):
+            parts.append(f"Priority: {_clean_text(selected.get('priority'))}.")
+        if selected.get("category"):
+            parts.append(f"Category: {_clean_text(selected.get('category'))}.")
+        notes = [note for note in list(selected.get("checkpointNotes") or []) if note]
+        if notes:
+            parts.append(f"Latest update: {notes[-1]}.")
+        if selected.get("completedAt"):
+            parts.append(f"Completed on {_clean_text(selected.get('completedAt'))}.")
+        return " ".join(parts)
+
+    if re.search(r"\b(?:how many|count|number)\b", lower):
+        return (
+            f"You have {len(active)} active "
+            f"{'task' if len(active) == 1 else 'tasks'} and {len(completed)} completed "
+            f"{'task' if len(completed) == 1 else 'tasks'}."
+        )
+
+    if re.search(r"\b(?:completed|finished|done)\b", lower):
+        if not completed:
+            return "No tasks are marked complete yet."
+        titles = ", ".join(_task_summary(task) for task in completed[:6])
+        return f"Completed: {titles}."
+
+    if re.search(r"\b(?:overdue|late)\b", lower):
+        overdue = [
+            task for task in active
+            if (due := _due_date(task, today)) is not None and due < today
+        ]
+        if not overdue:
+            return "No active tasks are overdue."
+        titles = ", ".join(_task_summary(task) for task in overdue[:6])
+        return f"Overdue: {titles}."
+
+    if re.search(r"\btoday\b", lower):
+        due_today = [
+            task for task in active
+            if _clean_text(task.get("dueDate")) == today.isoformat()
+        ]
+        if not due_today:
+            return "No active tasks are due today."
+        titles = ", ".join(_task_summary(task) for task in due_today[:6])
+        return f"Due today: {titles}."
+
+    if re.search(r"\bupcoming\b", lower):
+        upcoming = [
+            task for task in active
+            if (due := _due_date(task, today)) is not None and due >= today
+        ]
+        if not upcoming:
+            return "No active tasks have a future due date."
+        titles = ", ".join(_task_summary(task) for task in upcoming[:6])
+        return f"Upcoming: {titles}."
+
+    if not visible:
+        return "You do not have any tasks to update yet."
+
+    if not active:
+        titles = ", ".join(_task_summary(task) for task in completed[:6])
+        return f"All {len(completed)} {'task is' if len(completed) == 1 else 'tasks are'} complete: {titles}."
+
+    titles = ", ".join(_task_summary(task) for task in active[:6])
+    extra = f" You have {len(completed)} completed." if completed else ""
+    return f"You have {len(active)} active {'task' if len(active) == 1 else 'tasks'}: {titles}.{extra}"
+
+
+def _clean_context(value: Any) -> str:
+    text = _BADGE_START.sub("", _clean_text(value))
+    text = _SOURCE_NAME.sub("", text)
+    text = _URL.sub("", text)
+    text = _WHITESPACE.sub(" ", text).strip(" ,;:-")
+    if not text:
+        return ""
+    # Keep only complete sentences. A chopped sentence looks like fabricated
+    # guidance, especially when an encyclopedia extract is only loosely related.
+    kept: List[str] = []
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        sentence = sentence.strip()
+        if not sentence or len(sentence) > 300:
+            continue
+        candidate = " ".join([*kept, sentence])
+        if len(candidate) > 300:
+            break
+        kept.append(sentence)
+    return " ".join(kept)
+
+
+def _content_tokens(value: Any) -> set[str]:
+    return {
+        token
+        for token in re.findall(r"[a-z0-9]+", str(value or "").lower())
+        if len(token) >= 4 and token not in _STOP_WORDS
+    }
+
+
+def _context_tokens(task: dict) -> set[str]:
+    return _content_tokens(
+        " ".join(
+            [
+                _clean_text(task.get("title")),
+                _clean_text(task.get("description")),
+                " ".join(_clean_text(step) for step in list(task.get("steps") or [])),
+            ]
+        )
+    )
+
+
+def _relevant_context(text: str, topic: str, task: dict, source_title: str = "") -> bool:
+    """Keep evidence only when it clearly belongs to this task."""
+
+    haystack = f"{source_title} {text}".lower()
+    if topic and topic.lower() in haystack:
+        return True
+    tokens = _context_tokens(task)
+    overlap = {
+        token for token in tokens if re.search(rf"\b{re.escape(token)}\b", haystack)
+    }
+    return len(overlap) >= 2
+
+
+def _topic_from_task(task: dict) -> str:
+    title = _clean_text(task.get("title"))
+    cleaned = re.sub(
+        r"\b(?:task|to-?do|todo|reminder|complete|finish)\b",
+        " ",
+        title,
+        flags=re.I,
+    )
+    cleaned = re.sub(r"[^A-Za-z0-9\s-]", " ", cleaned)
+    tokens = [token for token in cleaned.split() if len(token) > 2]
+    return " ".join(tokens[:6]).strip() or title
+
+
+def _steps_from_task(task: dict) -> List[str]:
+    steps: List[str] = []
+
+    def add(value: Any, skip_when_covered: bool = False) -> None:
+        text = _clean_text(value).rstrip(" .;:")
+        if not text or text.lower() in {item.lower() for item in steps}:
+            return
+        if skip_when_covered:
+            incoming = _content_tokens(text)
+            if incoming and any(
+                _content_tokens(item) and _content_tokens(item).issubset(incoming)
+                for item in steps
+            ):
+                # A description sentence that only restates a flowchart step
+                # would make the guidance look repetitive.
+                return
+        steps.append(text)
+
+    for step in list(task.get("steps") or []):
+        add(step)
+    description = _clean_text(task.get("description"))
+    if description:
+        for sentence in re.split(r"(?<=[.!?;])\s+", description):
+            add(sentence, skip_when_covered=True)
+    if not steps:
+        title = _clean_text(task.get("title")) or "this task"
+        add(f"Clarify what {title} needs")
+        add(f"Work through the main items for {title}")
+        add(f"Check the result against the deadline and mark {title} complete")
+    return steps[:5]
+
+
+def completion_answer(question: str, task: dict) -> str:
+    """Give practical next steps, enriched by internal graph and web evidence."""
+
+    title = _clean_text(task.get("title"))
+    if task.get("state") == "completed":
+        return f"“{title}” is already marked complete. You can revisit it whenever you want."
+
+    steps = _steps_from_task(task)
+    parts = [f"To finish “{title}”:"]
+    parts.extend(f"{index}) {step}." for index, step in enumerate(steps, 1))
+
+    notes = [note for note in list(task.get("checkpointNotes") or []) if note]
+    if notes:
+        parts.append(f"You have already noted: {notes[-1]}.")
+
+    topic = _topic_from_task(task)
+    context_lines: List[str] = []
+    if topic:
+        try:
+            graph_text = concept_graph.answer(f"What is {topic}?")
+        except Exception:
+            graph_text = None
+        graph_context = _clean_context(graph_text)
+        if graph_context and _relevant_context(graph_context, topic, task):
+            context_lines.append(graph_context)
+
+        try:
+            evidence = wikipedia.evidence(question, " ".join(steps), topic=topic)
+        except Exception:
+            evidence = None
+        if evidence and evidence.supported and evidence.extract:
+            web_context = _clean_context(evidence.extract)
+            if (
+                web_context
+                and _relevant_context(
+                    web_context, topic, task, _clean_text(evidence.title)
+                )
+                and web_context.lower() not in {
+                    item.lower() for item in context_lines
+                }
+            ):
+                context_lines.append(web_context)
+
+    if context_lines:
+        parts.append(f"Context: {' '.join(context_lines[:2])}")
+    return " ".join(parts)
+
+
+def answer(
+    question: str,
+    tasks: Optional[Sequence[dict]] = None,
+    reference_date: Optional[date] = None,
+) -> Optional[str]:
+    """Return a task-grounded Converse reply, or None when this layer declines."""
+
+    normalised = normalise_tasks(tasks)
+    if not wants_guidance(question, normalised):
+        return None
+
+    selected = select_task(question, normalised)
+    if _HELP.search(str(question or "")):
+        if selected:
+            return completion_answer(question, selected)
+        return "Tell me which task you want to complete, and I’ll lay out the steps."
+    return status_answer(question, normalised, reference_date)
+
+
+__all__ = [
+    "answer",
+    "completion_answer",
+    "normalise_tasks",
+    "select_task",
+    "status_answer",
+    "wants_guidance",
+]

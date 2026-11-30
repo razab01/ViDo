@@ -127,7 +127,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 onClick={() => setPeriod(option)}
                 className={`px-3 py-1.5 text-xs font-semibold capitalize cursor-pointer transition-colors ${
                   period === option
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-[var(--on-accent)]'
                     : 'bg-[var(--surface)] text-[var(--muted)] hover:bg-[var(--canvas)]'
                 }`}
               >

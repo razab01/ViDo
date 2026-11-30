@@ -17,6 +17,7 @@ import concept_graph
 import plan_booking
 import rag_python
 import subject_advanced
+import task_guidance
 from arxiv import answer as arxiv_answer
 from smart_answers import answer as smart_answer
 from smart_answers import GREETING_ANSWER, correct_typos, greeting_answer
@@ -477,6 +478,7 @@ def answer(
     suggestions: Optional[Sequence[dict]] = None,
     trained: Optional[dict] = None,
     documents: Optional[Sequence[dict]] = None,
+    tasks: Optional[Sequence[dict]] = None,
     evidence_callback: Optional[EvidenceCallback] = None,
     arxiv_evidence_callback: Optional[ArxivEvidenceCallback] = None,
 ) -> str:
@@ -493,6 +495,12 @@ def answer(
     question = correct_typos(strip_leading_fillers(raw_question))
     if not question:
         return GREETING_ANSWER
+
+    # The workspace task records are first-class chat context. Status reads and
+    # "how do I finish this" guidance must beat dataset and encyclopedia routes.
+    task_text = task_guidance.answer(question, tasks)
+    if task_text:
+        return task_text
 
     # Assigned before any paper lookup; declared here so the nested helper can
     # safely refer to it even if routing returns early.
@@ -698,6 +706,7 @@ def answer_with_booking(
     trained: Optional[dict] = None,
     documents: Optional[Sequence[dict]] = None,
     booking: Optional[dict] = None,
+    tasks: Optional[Sequence[dict]] = None,
     evidence_callback: Optional[EvidenceCallback] = None,
     arxiv_evidence_callback: Optional[ArxivEvidenceCallback] = None,
 ) -> Dict[str, Any]:
@@ -720,6 +729,7 @@ def answer_with_booking(
         suggestions,
         trained,
         documents,
+        tasks,
         evidence_callback,
         arxiv_evidence_callback,
     )

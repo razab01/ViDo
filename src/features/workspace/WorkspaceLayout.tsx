@@ -721,6 +721,7 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
                 element={
                   <ChatLabPage
                     userId={user.id}
+                    tasks={tasks}
                     onCreateTask={handleCreateTask}
                     onUpdateTask={handleUpdateTask}
                   />
@@ -731,6 +732,7 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
                 element={
                   <ChatLabPage
                     userId={user.id}
+                    tasks={tasks}
                     onCreateTask={handleCreateTask}
                     onUpdateTask={handleUpdateTask}
                   />
@@ -741,6 +743,7 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
                 element={
                   <ChatLabPage
                     userId={user.id}
+                    tasks={tasks}
                     onCreateTask={handleCreateTask}
                     onUpdateTask={handleUpdateTask}
                   />

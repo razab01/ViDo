@@ -21,6 +21,7 @@ sys.path.append(HERE)
 
 import arxiv  # noqa: E402
 import concept_graph  # noqa: E402
+import converse_dpo  # noqa: E402
 import document_text  # noqa: E402
 import evaluation  # noqa: E402
 import graph_rag  # noqa: E402
@@ -29,6 +30,7 @@ import plan_booking  # noqa: E402
 import smart_answers  # noqa: E402
 import subject_rag  # noqa: E402
 import subject_solvers  # noqa: E402
+import task_guidance  # noqa: E402
 import vido_math  # noqa: E402
 import wikipedia  # noqa: E402
 
@@ -1034,6 +1036,19 @@ class PlanBookingTests(unittest.TestCase):
         for badge in ("Python", "Local", "Wikipedia", "arXiv", "source:"):
             self.assertNotIn(badge, result["answer"])
 
+    def test_flowchart_text_keeps_sibling_sub_steps(self):
+        tasks = plan_booking.extract_plan_tasks(
+            "Launch due 2030-12-20 flowchart: Plan -> [Research, Design, Test] -> Review",
+            now=date(2030, 12, 1),
+        )
+
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(tasks[0]["title"], "Launch")
+        self.assertEqual(
+            tasks[0]["flowchartSteps"],
+            ["Plan", "[Research, Design, Test]", "Review"],
+        )
+
     def test_monthly_calendar_planner_books_dated_rows_without_clarification(self):
         documents = [
             {
@@ -1396,6 +1411,92 @@ class PlanBookingTests(unittest.TestCase):
         self.assertEqual(arguments[0], "book this plan")
         self.assertEqual(arguments[6], body.documents)
         self.assertEqual(arguments[7], booking)
+
+
+class ConverseDPOTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.policy = converse_dpo.ConverseDPOPolicy()
+        cls.metrics = cls.policy.train(converse_dpo.DEFAULT_PAIRS)
+
+    def test_preference_training_learns_the_seed_pairs(self):
+        self.assertEqual(self.metrics["pairs"], len(converse_dpo.DEFAULT_PAIRS))
+        self.assertEqual(self.metrics["preferenceAccuracy"], 1.0)
+        self.assertLess(self.metrics["loss"], 0.5)
+
+    def test_varied_create_wordings_map_to_one_task_intent(self):
+        cases = (
+            "remind me to call Riya tomorrow at 5",
+            "add morning walk to my list tomorrow at 6am",
+            "jot down to review payroll tomorrow",
+            "note to self submit the report by 2026-12-01",
+            "ping me to renew my passport tomorrow",
+        )
+        for message in cases:
+            with self.subTest(message=message):
+                result = self.policy.infer(message)
+                self.assertEqual(result["action"], "create_task")
+                self.assertGreaterEqual(result["confidence"], 0.55)
+
+    def test_document_plan_wording_maps_to_plan_booking(self):
+        for message in (
+            "book the tasks in my attachment",
+            "turn this list into tasks",
+            "create tasks from the uploaded plan",
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(self.policy.infer(message, True)["action"], "book_plan")
+
+    def test_ordinary_questions_are_not_treated_as_task_requests(self):
+        for message in ("what is integration", "show my tasks", "who is president of Spain"):
+            with self.subTest(message=message):
+                self.assertEqual(self.policy.infer(message)["action"], "answer")
+
+    def test_canonical_prompt_keeps_the_task_details(self):
+        prompt = converse_dpo.canonical_prompt("remind me to call Riya tomorrow at 5")
+        self.assertEqual(prompt, "create a task for call Riya tomorrow at 5")
+        self.assertEqual(converse_dpo.canonical_prompt("what is integration"), "what is integration")
+
+    def test_policy_state_round_trip_preserves_routing(self):
+        restored = converse_dpo.ConverseDPOPolicy.from_state(self.policy.state_dict())
+        for message in ("remind me to call Riya tomorrow at 5", "book the tasks in my attachment"):
+            with self.subTest(message=message):
+                expected = self.policy.infer(message, True)
+                actual = restored.infer(message, True)
+                self.assertEqual(actual["action"], expected["action"])
+                self.assertAlmostEqual(actual["confidence"], expected["confidence"], places=6)
+
+    def test_server_exposes_offline_policy_endpoints(self):
+        import server  # local import keeps the main suite start-up light
+
+        inferred = server.converse_policy(
+            server.ConversePolicyInferBody(message="remind me to call Riya tomorrow at 5")
+        )
+        self.assertEqual(inferred["action"], "create_task")
+        self.assertEqual(inferred["source"], "dpo")
+
+        original = converse_dpo.get_policy()
+        try:
+            trained = server.train_converse_policy(
+                server.ConversePolicyTrainBody(
+                    pairs=[
+                        server.ConversePolicyPair(
+                            prompt="ping me to renew my passport tomorrow",
+                            chosen="create_task",
+                            rejected="answer",
+                        )
+                    ],
+                    epochs=5,
+                )
+            )
+            self.assertTrue(trained["ok"])
+            self.assertEqual(trained["pairs"], 1)
+            after_training = server.converse_policy(
+                server.ConversePolicyInferBody(message="ping me to renew my passport tomorrow")
+            )
+            self.assertEqual(after_training["action"], "create_task")
+        finally:
+            converse_dpo.set_active_policy(original)
 
 
 class SubjectRagTests(unittest.TestCase):
@@ -1841,6 +1942,126 @@ class ConceptGraphTests(unittest.TestCase):
             answer = graph_rag.answer("what is nash equilibrium", [], [])
         self.assertIn("Nash equilibrium", answer)
         lookup.assert_called_once()
+
+
+class TaskGuidanceTests(unittest.TestCase):
+    TASKS = [
+        {
+            "id": "t1",
+            "title": "Draft spec",
+            "description": "Write the outline and review it.",
+            "dueDate": "2030-12-01",
+            "dueTime": "09:00",
+            "priority": "high",
+            "state": "active",
+            "category": "work",
+            "checkpointNotes": ["Outline started"],
+            "steps": ["Write the outline", "Review the outline"],
+        },
+        {
+            "id": "t2",
+            "title": "Call plumber",
+            "dueDate": "2030-12-03",
+            "state": "active",
+            "category": "home",
+        },
+    ]
+
+    def test_status_read_names_the_task_and_its_due_date(self):
+        answer = task_guidance.answer(
+            "what's the update on Draft spec?", self.TASKS, date(2030, 12, 1)
+        )
+        self.assertIsNotNone(answer)
+        self.assertIn("Draft spec", answer)
+        self.assertIn("active", answer.lower())
+        self.assertIn("2030-12-01", answer)
+        self.assertIn("Outline started", answer)
+
+    def test_status_read_can_summarise_all_tasks(self):
+        answer = task_guidance.answer(
+            "give me an update on my tasks", self.TASKS, date(2030, 12, 1)
+        )
+        self.assertIsNotNone(answer)
+        self.assertIn("2 active tasks", answer)
+        self.assertIn("Draft spec", answer)
+        self.assertIn("Call plumber", answer)
+
+    def test_completion_help_uses_task_steps_and_internal_evidence(self):
+        tasks = [
+            {
+                **self.TASKS[0],
+                "title": "Draft technical specification",
+                "description": "Write the outline and review it.",
+            }
+        ]
+        evidence = wikipedia.Evidence(
+            "Draft technical specification",
+            "Technical specification",
+            "Wikipedia: Peer reviews improve specifications.",
+            ("reviews", "specifications"),
+            True,
+        )
+        with patch.object(
+            task_guidance.concept_graph,
+            "answer",
+            return_value="A technical specification defines scope and acceptance criteria.",
+        ), patch.object(task_guidance.wikipedia, "evidence", return_value=evidence):
+            answer = task_guidance.answer(
+                "how can I complete the Draft technical specification task?",
+                tasks,
+                date(2030, 12, 1),
+            )
+
+        self.assertIsNotNone(answer)
+        self.assertIn("Draft technical specification", answer)
+        self.assertIn("Write the outline", answer)
+        self.assertIn("Review the outline", answer)
+        self.assertIn("scope and acceptance criteria", answer.lower())
+        self.assertIn("peer reviews", answer.lower())
+        for badge in ("Python", "Local", "Engine", "Source:", "Wikipedia", "arXiv"):
+            self.assertNotIn(badge, answer)
+
+    def test_weak_encyclopedia_match_stays_out_of_the_reply(self):
+        evidence = wikipedia.Evidence(
+            "Draft spec",
+            "Spec script",
+            "A spec script is an unsolicited screenplay written by a screenwriter.",
+            ("spec",),
+            True,
+        )
+        with patch.object(task_guidance.concept_graph, "answer", return_value=None), patch.object(
+            task_guidance.wikipedia, "evidence", return_value=evidence
+        ):
+            answer = task_guidance.answer(
+                "how do I finish Draft spec?", self.TASKS, date(2030, 12, 1)
+            )
+        self.assertIsNotNone(answer)
+        self.assertIn("Write the outline", answer)
+        self.assertNotIn("Context:", answer)
+        self.assertNotIn("screenplay", answer)
+
+    def test_completion_help_still_works_when_lookups_fail(self):
+        with patch.object(task_guidance.concept_graph, "answer", return_value=None), patch.object(
+            task_guidance.wikipedia, "evidence", side_effect=RuntimeError("offline")
+        ):
+            answer = task_guidance.answer(
+                "how do I finish Draft spec?", self.TASKS, date(2030, 12, 1)
+            )
+        self.assertIsNotNone(answer)
+        self.assertIn("Write the outline", answer)
+        self.assertNotIn("closest records", answer)
+
+    def test_booking_wording_is_not_a_task_read(self):
+        self.assertIsNone(
+            task_guidance.answer("book a task for call Riya tomorrow at 5", self.TASKS)
+        )
+
+    def test_graph_rag_routes_task_reads_before_generic_answers(self):
+        answer = graph_rag.answer(
+            "what's the status of Draft spec?", [], [], tasks=self.TASKS
+        )
+        self.assertIn("Draft spec", answer)
+        self.assertIn("active", answer.lower())
 
 
 if __name__ == "__main__":

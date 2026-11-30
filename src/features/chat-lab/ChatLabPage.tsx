@@ -20,15 +20,19 @@ import { buildTaskFlowchart } from '../../data/flowchart';
 import type { SampleTask } from '../../data/sampleTasks';
 import { handleTaskDraftMessage } from '../../data/taskCreation';
 import { loadChatDocument, type ChatDocument } from './documentAnswer';
+import { MessageText } from './MessageText';
 import { FlowchartPreview } from '../workspace/FlowchartPreview';
 import { profileData } from '../ml-lab/engine';
 import type { Dataset, Profile } from '../ml-lab/engine';
 import {
   answerWithPython,
+  classifyConverseIntent,
   isPythonAvailable,
   transcribeAudioWithPython,
+  type ConversePolicyResult,
   type PythonAnswerResult,
 } from '../ml-lab/pythonApi';
+import { buildTaskContext, wantsTaskGuidance } from './taskGuidance';
 import {
   getActiveResult,
   readSnapshot,
@@ -73,6 +77,7 @@ import { startVoiceRecording } from './voiceRecorder';
 
 export interface ChatLabPageProps {
   userId?: string;
+  tasks?: SampleTask[];
   onCreateTask?: (task: SampleTask) => void;
   onUpdateTask?: (task: SampleTask) => void;
 }
@@ -149,6 +154,7 @@ const documentTypeLabel = (name: string): string => {
 
 export const ChatLabPage: React.FC<ChatLabPageProps> = ({
   userId = 'demo-user-uid',
+  tasks,
   onCreateTask,
   onUpdateTask,
 }) => {
@@ -290,10 +296,42 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
 
     const history = turnsFrom(messages);
     const resolved = resolveQuestion(question, history);
-    const graphBookingRequest = isGraphBookingRequest(
-      resolved,
-      Boolean(attachedDocument ?? currentThread.document)
-    );
+    const activeDocument = attachedDocument ?? currentThread.document;
+    const hasDocument = Boolean(activeDocument);
+    const graphBookingActive = Boolean(currentThread.booking);
+    // The workspace owns the live task records. Send a compact snapshot so a
+    // "what's the update" or "how do I finish it" question can be grounded in
+    // the user's own tasks instead of a generic encyclopedia answer.
+    const taskContext = buildTaskContext(tasks, currentThread.lastTask);
+    const taskQuestion = wantsTaskGuidance(resolved, taskContext);
+    const pythonAvailable = await isPythonAvailable();
+
+    // The DPO router only helps with task-request wording. Deterministic
+    // routing stays a hard gate, and ordinary chat never pays for a policy call.
+    const taskWording =
+      /\b(?:task|tasks|todo|todos|to-?do|remind|reminder|remember|forget|schedule|book|plan|agenda|list|jot|note|ping|put|add|create|make|set\s+up|need\s+to|want\s+to)\b/i.test(
+        resolved
+      );
+    let policy: ConversePolicyResult | null = null;
+    if (pythonAvailable && taskWording && !graphBookingActive && !taskQuestion) {
+      try {
+        policy = await classifyConverseIntent(resolved, hasDocument);
+      } catch {
+        policy = null;
+      }
+    }
+    const policyCreateTask =
+      policy?.action === 'create_task' && policy.confidence >= 0.55;
+    const policyBookPlan =
+      policy?.action === 'book_plan' && policy.confidence >= 0.55;
+    const graphBookingRequest =
+      isGraphBookingRequest(resolved, hasDocument) ||
+      (policyBookPlan && !policyCreateTask);
+    const dpoTaskPrompt =
+      policyCreateTask && !graphBookingRequest && !graphBookingActive && policy
+        ? policy.canonicalPrompt
+        : null;
+
     const userMessage: ChatMessage = {
       id: id(),
       role: 'user',
@@ -306,7 +344,7 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
       setThreadDocument(userId, currentThread.id, attachedDocument);
       // A booking turn should go straight to the plan; the "Loaded…" aside is
       // only useful when the user is asking about the document itself.
-      if (!graphBookingRequest) {
+      if (!graphBookingRequest && !taskQuestion) {
         addMessage(userId, currentThread.id, {
           id: id(),
           role: 'assistant',
@@ -340,13 +378,15 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
       // A booking request belongs to Graph RAG even when an attachment is
       // active. Clear any stale draft so follow-ups cannot be pulled back into
       // the old "what should I call it" loop.
-      const graphBookingActive = Boolean(currentThread.booking);
       if ((graphBookingRequest || graphBookingActive) && currentThread.taskDraft) {
         setThreadTaskDraft(userId, currentThread.id, null);
       }
 
-      if (onCreateTask && !graphBookingRequest && !graphBookingActive) {
-        const taskResult = handleTaskDraftMessage(question, currentThread.taskDraft ?? null);
+      if (onCreateTask && !graphBookingRequest && !graphBookingActive && !taskQuestion) {
+        const taskResult = handleTaskDraftMessage(
+          dpoTaskPrompt ?? question,
+          currentThread.taskDraft ?? null
+        );
         if (taskResult.handled) {
           setThreadTaskDraft(userId, currentThread.id, taskResult.draft);
           if (taskResult.task) {
@@ -366,7 +406,6 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
       // The callback can run inside answerWithPython; a plain `let` would be
       // narrowed to null by TypeScript because the assignment is indirect.
       const pythonResultRef: { current: PythonAnswerResult | null } = { current: null };
-      const pythonAvailable = await isPythonAvailable();
 
       // Offline booking keeps the same friendly flow for a single described
       // task; document bookings still need the Python extractor.
@@ -416,13 +455,11 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
                     textCol: active.textCol,
                   }
                 : null,
-              documents: (() => {
-                const activeDocument = attachedDocument ?? currentThread.document;
-                return activeDocument
-                  ? [{ name: activeDocument.name, text: activeDocument.text }]
-                  : [];
-              })(),
+              documents: activeDocument
+                ? [{ name: activeDocument.name, text: activeDocument.text }]
+                : [],
               booking: currentThread.booking ?? null,
+              tasks: taskContext,
             },
             (result) => {
               pythonResultRef.current = result;
@@ -440,7 +477,8 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
             dataset,
             profile,
             suggestions,
-            document: attachedDocument ?? currentThread.document,
+            document: activeDocument,
+            tasks: taskContext,
           })) ??
           'I could not find a clear answer to that. Try asking about a task ID, your data, a loaded document, or a topic.';
       }
@@ -862,7 +900,7 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
                     <p>{message.text}</p>
                     {message.attachment && (
                       <div className="mt-2 flex items-center gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2">
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[var(--accent)] text-white">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[var(--accent)] text-[var(--on-accent)]">
                           <FileText className="w-4 h-4" />
                         </span>
                         <div className="min-w-0">
@@ -879,7 +917,7 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
                 </div>
               ) : (
                 <div key={message.id} className="flex items-start gap-3">
-                  <div className="vdb-chat-avatar w-8 h-8 rounded-full bg-[var(--accent)] text-white flex items-center justify-center shrink-0">
+                  <div className="vdb-chat-avatar w-8 h-8 rounded-full bg-[var(--accent)] text-[var(--on-accent)] flex items-center justify-center shrink-0">
                     <Sparkles className="w-4 h-4" />
                   </div>
                   <div className="vdb-chat-bubble-assistant max-w-[85%] rounded-2xl rounded-bl-sm border border-[var(--line)] bg-[var(--surface)] px-4 py-3">
@@ -893,7 +931,7 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
                       </span>
                     ) : (
                       <>
-                        <p className="text-sm text-[var(--ink)] whitespace-pre-wrap">{message.text}</p>
+                        <MessageText text={message.text} />
                         {message.flowchart && (
                           <FlowchartPreview
                             flowchart={message.flowchart}

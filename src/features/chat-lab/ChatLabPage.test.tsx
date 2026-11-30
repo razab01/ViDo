@@ -5,7 +5,9 @@ import {
   extractDocumentWithPython,
   isPythonAvailable,
   answerWithPython,
+  classifyConverseIntent,
   transcribeAudioWithPython,
+  type ConversePolicyResult,
 } from '../ml-lab/pythonApi';
 import { answerLocally } from './chatBrain';
 import { getActiveChatId, readThreads, resetChatStore } from './chatStore';
@@ -22,6 +24,7 @@ import {
 } from './voicePersonas';
 import { startVoiceRecording } from './voiceRecorder';
 import { getTodayDateString } from '../../utils/dateUtils';
+import type { SampleTask } from '../../data/sampleTasks';
 
 const tomorrowDateString = (): string => {
   const date = new Date();
@@ -32,6 +35,7 @@ const tomorrowDateString = (): string => {
 vi.mock('../ml-lab/pythonApi', () => ({
   isPythonAvailable: vi.fn(),
   answerWithPython: vi.fn(),
+  classifyConverseIntent: vi.fn(),
   extractDocumentWithPython: vi.fn(),
   transcribeAudioWithPython: vi.fn(),
 }));
@@ -67,6 +71,7 @@ vi.mock('./voiceRecorder', () => ({
 
 const mockedAvailable = vi.mocked(isPythonAvailable);
 const mockedAnswer = vi.mocked(answerWithPython);
+const mockedClassify = vi.mocked(classifyConverseIntent);
 const mockedLocal = vi.mocked(answerLocally);
 const mockedExtract = vi.mocked(extractDocumentWithPython);
 const mockedTranscribe = vi.mocked(transcribeAudioWithPython);
@@ -100,6 +105,7 @@ describe('ChatLabPage', () => {
       return { stop: voiceStopMock };
     });
     mockedAvailable.mockResolvedValue(true);
+    mockedClassify.mockResolvedValue(null as unknown as ConversePolicyResult);
     mockedAnswer.mockResolvedValue('Spain has no president; the head of state is King Felipe VI.');
     mockedLocal.mockResolvedValue('India is a country in South Asia.');
     mockedExtract.mockResolvedValue({
@@ -163,6 +169,33 @@ describe('ChatLabPage', () => {
     expect(mockedAnswer).toHaveBeenCalledTimes(1);
   });
 
+  it('grounds task updates in the workspace tasks', async () => {
+    const tasks: SampleTask[] = [
+      {
+        id: 't1',
+        title: 'Draft spec',
+        description: 'Write the outline and review it.',
+        dueDate: '2030-12-01',
+        state: 'active',
+        category: 'work',
+        createdAt: '2030-11-01',
+      },
+    ];
+    mockedAnswer.mockResolvedValueOnce('“Draft spec” is active. Due 2030-12-01.');
+    render(<ChatLabPage tasks={tasks} />);
+    await screen.findByText('Start a conversation');
+    sendMessage("what's the update on Draft spec?");
+
+    await waitFor(() => {
+      expect(screen.getByText('“Draft spec” is active. Due 2030-12-01.')).toBeInTheDocument();
+    });
+    expect(mockedAnswer.mock.calls[0][0].tasks).toEqual([
+      expect.objectContaining({ id: 't1', title: 'Draft spec', dueDate: '2030-12-01' }),
+    ]);
+    expect(mockedClassify).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Wikipedia|arXiv|Source:|Engine:|Local:/i)).not.toBeInTheDocument();
+  });
+
   it('does not drop a message sent immediately after render', async () => {
     render(<ChatLabPage />);
     sendMessage('who is president of spain');
@@ -186,6 +219,32 @@ describe('ChatLabPage', () => {
     });
     expect(mockedAnswer).not.toHaveBeenCalled();
     expect(mockedLocal).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes task context to the local fallback when Python is unavailable', async () => {
+    mockedAvailable.mockResolvedValue(false);
+    const tasks: SampleTask[] = [
+      {
+        id: 't1',
+        title: 'Draft spec',
+        dueDate: '2030-12-01',
+        state: 'active',
+        category: 'work',
+        createdAt: '2030-11-01',
+      },
+    ];
+    mockedLocal.mockResolvedValueOnce('To finish “Draft spec”: 1) Write the outline.');
+    render(<ChatLabPage tasks={tasks} />);
+    await screen.findByText('Start a conversation');
+    sendMessage('how do I finish Draft spec?');
+
+    await waitFor(() => {
+      expect(screen.getByText('To finish “Draft spec”: 1) Write the outline.')).toBeInTheDocument();
+    });
+    expect(mockedAnswer).not.toHaveBeenCalled();
+    expect(mockedLocal.mock.calls[0][1].tasks).toEqual([
+      expect.objectContaining({ id: 't1', title: 'Draft spec' }),
+    ]);
   });
 
   it('resolves pronouns from the previous question', async () => {
@@ -765,6 +824,25 @@ describe('ChatLabPage', () => {
     expect(await screen.findByText(/no calendar due date/i)).toBeInTheDocument();
     expect(screen.queryByText(/What due date should I use\? Try/)).not.toBeInTheDocument();
     expect(mockedAnswer).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses the server DPO policy to understand a reworded task request', async () => {
+    mockedClassify.mockResolvedValue({
+      action: 'create_task',
+      confidence: 0.94,
+      scores: { create_task: 0.94, book_plan: 0.04, answer: 0.02 },
+      canonicalPrompt: 'create a task for call Riya tomorrow at 5',
+      source: 'dpo',
+    });
+
+    render(<ChatLabPage onCreateTask={vi.fn()} />);
+    await screen.findByText('Start a conversation');
+    sendMessage('remind me to call Riya tomorrow at 5');
+
+    expect(await screen.findByText(/Would you like a flowchart for this task/)).toBeInTheDocument();
+    expect(mockedClassify).toHaveBeenCalledWith('remind me to call Riya tomorrow at 5', false);
+    expect(mockedAnswer).not.toHaveBeenCalled();
+    expect(screen.getByText(/call Riya/)).toBeInTheDocument();
   });
 
   it('offers named regional personas and introduces the chosen one before voice chat', async () => {

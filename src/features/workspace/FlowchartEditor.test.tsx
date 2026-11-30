@@ -43,4 +43,43 @@ describe('FlowchartEditor', () => {
       })
     );
   });
+
+  it('exposes an interactive canvas that can add nodes', () => {
+    const onChange = vi.fn();
+    render(<FlowchartEditor value={null} onChange={onChange} />);
+
+    expect(screen.getByRole('img', { name: /interactive flowchart canvas/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^step$/i }));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nodes: [
+          expect.objectContaining({
+            label: 'New step',
+            kind: 'step',
+            x: expect.any(Number),
+            y: expect.any(Number),
+          }),
+        ],
+      })
+    );
+  });
+
+  it('adds a same-level sub-step through the flowchart editor', () => {
+    const onChange = vi.fn();
+    const value = parseFlowchartSteps('Plan -> Build');
+    render(<FlowchartEditor value={value} onChange={onChange} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /add sub-step/i }));
+
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nodes: [
+          expect.objectContaining({ label: 'Plan' }),
+          expect.objectContaining({ label: 'Build', parentId: 'step-1' }),
+          expect.objectContaining({ label: 'New sub-step', parentId: 'step-1' }),
+        ],
+      })
+    );
+  });
 });

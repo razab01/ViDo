@@ -224,9 +224,10 @@ _CATEGORY_RE = re.compile(
     r"(?:for\s+)?(?P<before>work|home|personal)\s+(?:task|category))\b",
     re.I,
 )
+_FLOWCHART_TOKEN = r"(?:\[[^\[\]\n]{1,120}\]|[A-Za-z0-9][^->:\n]{1,60})"
 _FLOWCHART_RE = re.compile(
     r"(?:\b(?:flowchart|flow\s*chart|steps?|workflow)\s*:?\s*)?"
-    r"(?P<steps>[A-Za-z0-9][^->\n]{1,60}(?:\s*->\s*[A-Za-z0-9][^->\n]{1,60}){1,8})",
+    rf"(?P<steps>{_FLOWCHART_TOKEN}(?:\s*->\s*{_FLOWCHART_TOKEN}){{1,8}})",
     re.I,
 )
 _TRAILED_CATEGORY_RE = re.compile(r"(?:^|[,;]\s*)(work|home|personal)\s*$", re.I)

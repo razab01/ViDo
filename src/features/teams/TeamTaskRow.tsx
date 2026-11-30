@@ -151,7 +151,7 @@ export const TeamTaskRow: React.FC<TeamTaskRowProps> = ({
         <div className="flex items-center gap-2.5 shrink-0 self-start md:self-center">
           {task.assigneeId ? (
             <div className="flex items-center gap-2 bg-[var(--canvas)] px-2.5 py-1.5 rounded-xl border border-[var(--line)]">
-              <div className="w-6 h-6 rounded-full bg-[var(--accent)] text-white font-bold text-[10px] flex items-center justify-center uppercase shadow-2xs">
+              <div className="w-6 h-6 rounded-full bg-[var(--accent)] text-[var(--on-accent)] font-bold text-[10px] flex items-center justify-center uppercase shadow-2xs">
                 {(task.assigneeName || 'User')
                   .split(' ')
                   .map((n) => n[0])
@@ -232,7 +232,7 @@ export const TeamTaskRow: React.FC<TeamTaskRowProps> = ({
                       onClick={() => handleProgressChange(val)}
                       className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                         task.progress === val
-                          ? 'bg-[var(--accent)] text-white shadow-xs'
+                          ? 'bg-[var(--accent)] text-[var(--on-accent)] shadow-xs'
                           : 'bg-[var(--surface)] text-[var(--ink)] border border-[var(--line)] hover:border-[var(--accent)]'
                       }`}
                     >
