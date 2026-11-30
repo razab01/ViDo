@@ -654,13 +654,13 @@ class QuestionRoutingTests(unittest.TestCase):
     def test_strips_conversational_fillers_before_wikipedia_lookup(self):
         with patch.object(
             graph_rag,
-            "wikipedia_answer",
+            "wikipedia_concept_answer",
             return_value="Nash equilibrium is a stable state of a game.",
         ) as lookup:
             answer = graph_rag.answer("ok so what is nash equilibrium", [], [])
 
         self.assertIn("Nash equilibrium", answer)
-        lookup.assert_called_once_with("what is nash equilibrium")
+        lookup.assert_called_once_with("what is nash equilibrium", location=None)
 
     def test_topic_phrase_strips_fillers(self):
         self.assertEqual(
@@ -885,7 +885,11 @@ class ConversationalAnswerTests(unittest.TestCase):
         lookup.assert_not_called()
 
     def test_explains_schur_complement_and_its_formula(self):
-        with patch.object(graph_rag, "wikipedia_answer") as lookup:
+        with patch.object(
+            graph_rag, "wikipedia_answer", return_value=None
+        ) as lookup, patch.object(
+            graph_rag, "wikipedia_concept_answer", return_value=None
+        ):
             explanation = graph_rag.answer("tell me about schur component.", [], [])
             formula = graph_rag.answer("ok what is formula for schur component", [], [])
         self.assertIn("Schur complement", explanation)
@@ -895,7 +899,9 @@ class ConversationalAnswerTests(unittest.TestCase):
         lookup.assert_not_called()
 
     def test_answers_database_questions_directly_without_wikipedia(self):
-        with patch.object(graph_rag, "wikipedia_answer") as lookup:
+        with patch.object(graph_rag, "wikipedia_answer") as lookup, patch.object(
+            graph_rag, "wikipedia_concept_answer", return_value=None
+        ) as concept_lookup:
             create = graph_rag.answer("how to create a new database", [], [])
             column = graph_rag.answer("how to create a new column in database", [], [])
             sqlalchemy = graph_rag.answer("what is sqlalchemy", [], [])
@@ -905,7 +911,10 @@ class ConversationalAnswerTests(unittest.TestCase):
         self.assertIn("email VARCHAR(255)", column)
         self.assertIn("object-relational mapper", sqlalchemy)
         self.assertIn("create_engine", sqlalchemy)
+        # Procedural database questions stay offline; a definition still checks
+        # the exact article, then keeps the on-topic card as extra detail.
         lookup.assert_not_called()
+        concept_lookup.assert_called_once()
 
     def test_procedural_questions_are_not_used_as_wikipedia_titles(self):
         with patch.object(wikipedia, "_search") as lookup:
@@ -1552,13 +1561,16 @@ class SubjectRagTests(unittest.TestCase):
         }
         for question, expected in cases.items():
             with self.subTest(question=question):
-                with patch.object(graph_rag, "wikipedia_answer") as lookup:
+                with patch.object(
+                    graph_rag,
+                    "wikipedia_concept_answer",
+                    return_value="Current web definition.",
+                ):
                     answer = graph_rag.answer(question, [], [])
                 self.assertIn(expected, answer)
                 lowered = answer.lower()
                 self.assertNotIn("arxiv", lowered)
                 self.assertNotIn("wikipedia", lowered)
-                lookup.assert_not_called()
 
     def test_classifies_representative_questions_from_all_ten_subjects(self):
         cases = {
@@ -1584,6 +1596,30 @@ class SubjectRagTests(unittest.TestCase):
         self.assertIn("Financial management", answer)
         self.assertIn("budgeting", answer.lower())
         self.assertNotIn("Memory management", answer)
+
+    def test_definitions_lead_with_internet_when_the_card_is_misrouted(self):
+        cases = (
+            ("what is coordination", "Inorganic Chemistry", "web definition of coordination"),
+            ("what is strategy", "Military History", "web definition of strategy"),
+        )
+        for question, wrong_card, web_text in cases:
+            with self.subTest(question=question):
+                with patch.object(
+                    graph_rag, "wikipedia_concept_answer", return_value=None
+                ), patch.object(graph_rag, "wikipedia_answer", return_value=web_text):
+                    answer = graph_rag.answer(question, [], [])
+                self.assertIn(web_text, answer)
+                self.assertNotIn(wrong_card, answer)
+
+    def test_internet_answer_keeps_an_on_topic_card_as_extra_detail(self):
+        web_text = "Web definition of the binomial distribution."
+        with patch.object(
+            graph_rag, "wikipedia_concept_answer", return_value=web_text
+        ):
+            answer = graph_rag.answer("what is binomial distribution", [], [])
+        self.assertTrue(answer.startswith(web_text))
+        self.assertIn("C(n,k)", answer)
+        self.assertIn("np(1-p)", answer)
 
     def test_disambiguates_qualified_topics(self):
         self.assertEqual(subject_rag.classify("What is hormone?").topic, "Hormone")
@@ -1652,11 +1688,14 @@ class SubjectRagTests(unittest.TestCase):
         }
         for question, expected_parts in cases.items():
             with self.subTest(question=question):
-                with patch.object(graph_rag, "wikipedia_answer") as lookup:
+                with patch.object(
+                    graph_rag,
+                    "wikipedia_concept_answer",
+                    return_value="Current web definition.",
+                ):
                     answer = graph_rag.answer(question, [], [])
                 for part in expected_parts:
                     self.assertIn(part, answer)
-                lookup.assert_not_called()
 
 
 class SolverRoutingTests(unittest.TestCase):
@@ -1992,7 +2031,7 @@ class ConceptGraphTests(unittest.TestCase):
     def test_unfamiliar_qualified_topic_still_uses_encyclopedia(self):
         with patch.object(
             graph_rag,
-            "wikipedia_answer",
+            "wikipedia_concept_answer",
             return_value="Nash equilibrium is a stable state of a game.",
         ) as lookup:
             answer = graph_rag.answer("what is nash equilibrium", [], [])

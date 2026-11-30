@@ -30,6 +30,7 @@ _TYPOS = (
     (re.compile(r"\bteritiary\b|\btertuary\b", re.I), "tertiary"),
     (re.compile(r"\bbredth\b", re.I), "breadth"),
     (re.compile(r"\bbreath\s+first\b", re.I), "breadth first"),
+    (re.compile(r"\btheorm\b", re.I), "theorem"),
 )
 
 _GREETING = re.compile(

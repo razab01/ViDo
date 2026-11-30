@@ -28,7 +28,8 @@ from subject_rag import load_cards as load_subject_cards
 from subject_solvers import solve as solve_subject_question
 from vido_math import handle_query
 from wikipedia import answer as wikipedia_answer
-from wikipedia import strip_leading_fillers
+from wikipedia import concept_answer as wikipedia_concept_answer
+from wikipedia import strip_leading_fillers, topic_phrase
 
 
 EvidenceCallback = Callable[[str, str], None]
@@ -167,7 +168,8 @@ def _is_general_knowledge(question: str) -> bool:
         return False
     dataset_words = re.search(
         r"\b(?:compare|pattern|predict|likely|dataset|records?|task|task_id|"
-        r"completed|completion|probability|deadline|due|priority)\b",
+        r"completed|completion|probability|correlation|covariance|regression|"
+        r"deadline|due|priority)\b",
         low,
     )
     return dataset_words is None
@@ -188,6 +190,59 @@ def _wants_papers(question: str) -> bool:
     ):
         return False
     return True
+
+
+def _internet_first_answer(
+    question: str,
+    internet_text: Optional[str],
+    local_text: Optional[str],
+    location: Optional[str] = None,
+) -> Optional[str]:
+    """Lead with current web evidence, keeping a local card only when it matches.
+
+    The internet check is mandatory for definitions. It replaces a card whose
+    title is about something else ("coordination" -> inorganic chemistry), and
+    keeps the card's extra detail when the card is genuinely about the same
+    topic ("binomial distribution" -> the statistics card).
+    """
+
+    if not local_text:
+        return internet_text
+    topic = topic_phrase(question).strip().lower()
+    # The card store sanitises "arXiv" to "preprint archive" in chat replies.
+    topic = topic.replace("arxiv", "preprint archive")
+    title = local_text.split("\n", 1)[0].split(":", 1)[0].strip().lower()
+    # Drop the domain tag: "Stack (Computer Science)" is still the Stack card.
+    title = re.sub(r"\s*\([^)]*\)\s*$", "", title).strip()
+    topic_tokens = set(re.findall(r"[a-z0-9]+", topic))
+    title_tokens = set(re.findall(r"[a-z0-9]+", title))
+    same_topic = bool(topic) and (
+        topic in title
+        or (bool(topic_tokens) and topic_tokens <= title_tokens)
+        or (bool(title_tokens) and title_tokens <= topic_tokens)
+    )
+
+    # A card whose title is about something else is a misroute. If the exact
+    # article check found nothing, fall back to the best current web article
+    # instead of showing the wrong card.
+    if (
+        not internet_text
+        and not same_topic
+        and _is_general_knowledge(question)
+        and not _wants_papers(question)
+        and not is_advanced_request(question)
+    ):
+        internet_text = (
+            wikipedia_answer(question)
+            if location is None
+            else wikipedia_answer(question, location=location)
+        )
+
+    if not internet_text:
+        return local_text
+    if same_topic and local_text.strip() not in internet_text:
+        return f"{internet_text}\n\n{local_text}"
+    return internet_text
 
 
 def _world_fact_answer(question: str) -> Optional[str]:
@@ -599,11 +654,37 @@ def answer(
             if advanced_answer:
                 return with_evidence(advanced_answer)
 
+    # Definitions are never answered from memory alone. Check the exact current
+    # article before any deterministic handler can return a card. Local answers
+    # may still add detail when they are about the same topic, but a misrouted
+    # card can no longer hijack the reply.
+    # A remembered location belongs to rules and completion guidance, not to a
+    # plain definition. Passing it to "what is coordination" would rank a
+    # location-flavoured article over the general concept.
+    evidence_location = (
+        location
+        if re.search(
+            r"\b(?:rules?|laws?|regulations?|requirements?|permit|licen[cs]e|registration)\b",
+            question,
+            re.I,
+        )
+        else None
+    )
+    internet_text: Optional[str] = None
+    if (
+        _is_general_knowledge(question)
+        and not _wants_papers(question)
+        and not is_advanced_request(question)
+    ):
+        internet_text = wikipedia_concept_answer(question, location=evidence_location)
+
     # The retrieval layer first understands which computation is being asked
     # for; Python executes the exact calculation and the same layer replies.
     rag_planned = rag_python.answer(question)
     if rag_planned:
-        return rag_planned
+        return with_evidence(
+            _internet_first_answer(question, internet_text, rag_planned, evidence_location)
+        )
 
     # Applied physics questions such as Debye length or numerical heat schemes
     # often resist a full parse but still have one exact governing relation.
@@ -611,22 +692,33 @@ def answer(
     if not is_advanced_request(question):
         physics_concept = rag_python.physics_concept_answer(question)
         if physics_concept:
-            return physics_concept
+            return with_evidence(
+                _internet_first_answer(
+                    question, internet_text, physics_concept, evidence_location
+                )
+            )
 
     math_answer = handle_query(question)
     if math_answer:
-        return math_answer
+        return with_evidence(
+            _internet_first_answer(question, internet_text, math_answer, evidence_location)
+        )
 
     # Answer the question the person meant before searching Wikipedia for its
     # last few words. This fixes "capital of India", "NCR vs NCT", typos and
     # subjective follow-ups without touching dataset routing.
     direct_answer = smart_answer(question)
     if direct_answer:
-        return direct_answer
+        # Smart answers are deterministic, narrowly scoped replies. The exact
+        # article was already checked above, but their wording stays precise
+        # instead of being replaced by a broad encyclopedia article.
+        return with_evidence(direct_answer)
 
     world_answer = _world_fact_answer(question)
     if world_answer:
-        return world_answer
+        return with_evidence(
+            _internet_first_answer(question, internet_text, world_answer, evidence_location)
+        )
 
     # Phase 2: classify first, then let Math/Physics/Chemistry solvers handle
     # applied questions before the definition cards answer concept questions.
@@ -634,27 +726,35 @@ def answer(
     classification = classify_subject(question)
     solved = solve_subject_question(question, classification)
     if solved:
-        return with_evidence(solved)
+        return with_evidence(_internet_first_answer(question, internet_text, solved, evidence_location))
 
     # One shared concept graph with subdomain partitions handles explanations,
     # comparisons, relationships and why/how questions from the same card store.
     # Deterministic handlers above still own maths, tasks and exact records.
     concept_answer = concept_graph.answer(question)
     if concept_answer:
-        return with_evidence(concept_answer)
+        return with_evidence(
+            _internet_first_answer(question, internet_text, concept_answer, evidence_location)
+        )
 
     # Phase 1 pilot: answer in-scope academic topics from the subject cards.
     # High-confidence cards stay offline; Wikipedia still handles everything
     # outside the ten pilot subjects.
     subject_answer_text = subject_answer(question)
     if subject_answer_text:
-        return with_evidence(subject_answer_text)
+        return with_evidence(
+            _internet_first_answer(question, internet_text, subject_answer_text, evidence_location)
+        )
 
     # Explicit general-knowledge questions should not be answered from an
     # incidental dataset keyword match. Search Wikipedia through HF first,
     # unless the person explicitly asked for papers or research.
     if _is_general_knowledge(question) and not _wants_papers(question):
-        wiki_answer = wikipedia_answer(question)
+        wiki_answer = internet_text or (
+            wikipedia_answer(question)
+            if location is None
+            else wikipedia_answer(question, location=location)
+        )
         if wiki_answer:
             return with_evidence(wiki_answer)
 
@@ -688,7 +788,11 @@ def answer(
             return arxiv_text
 
     # Last resort: anything not answered locally still gets a Wikipedia search.
-    wiki_answer = wikipedia_answer(question)
+    wiki_answer = (
+        wikipedia_answer(question)
+        if location is None
+        else wikipedia_answer(question, location=location)
+    )
     if wiki_answer:
         return with_evidence(wiki_answer)
 

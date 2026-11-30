@@ -298,6 +298,7 @@ def topic_phrase(question: str) -> str:
         flags=re.I,
     )
     topic = re.sub(r"^(?:is|are|what's|what is)\s+", "", topic, flags=re.I)
+    topic = re.sub(r"^(?:a|an|the)\s+", "", topic, flags=re.I)
     return topic.strip(" .,")
 
 
@@ -516,7 +517,10 @@ def _evidence_for_topic(
     location = location or detect_location(question)
     for candidate_topic in _search_topics(question, topic, location):
         candidates = _search(candidate_topic)
-        if location:
+        # Only location-specific searches need a location filter. A generic
+        # article such as "Financial management" still answers the question
+        # when the person has remembered a location from earlier chat.
+        if location and location.lower() in candidate_topic.lower():
             candidates = [
                 item
                 for item in candidates
@@ -536,18 +540,64 @@ def _evidence_for_topic(
     return None, None
 
 
-def answer(question: str) -> Optional[str]:
+def answer(question: str, location: Optional[str] = None) -> Optional[str]:
     """Return a clean Wikipedia-backed answer when local routing found nothing."""
     if PROCEDURAL_QUESTION.search(strip_leading_fillers(question)):
         return None
     topic = topic_phrase(question)
     if len(topic) < 3 or len(topic.split()) > 8:
         return None
-    key = f"{topic.lower()}|{detect_location(question) or ''}"
+    resolved_location = resolve_location(location) if location else detect_location(question)
+    key = f"{topic.lower()}|{resolved_location or ''}"
     if key not in CACHE:
-        _, extract = _evidence_for_topic(question, topic)
+        _, extract = _evidence_for_topic(question, topic, resolved_location)
         CACHE[key] = _trim(extract) if extract else ""
     return CACHE[key] or None
+
+
+def concept_answer(question: str, location: Optional[str] = None) -> Optional[str]:
+    """Answer a definition from the exact current article, when one exists.
+
+    This is deliberately stricter than ``answer()``. A short question such as
+    "mode" has several meanings, so a loosely related article must not replace
+    a curated answer. An exact article title ("Strategy", "Financial
+    management", "Coordination") is strong enough to lead the reply.
+    """
+
+    if PROCEDURAL_QUESTION.search(strip_leading_fillers(question)):
+        return None
+    topic = topic_phrase(question)
+    if len(topic) < 3 or len(topic.split()) > 8:
+        return None
+    resolved_location = resolve_location(location) if location else detect_location(question)
+    key = f"concept|{topic.lower()}|{resolved_location or ''}"
+    if key in CACHE:
+        return CACHE[key] or None
+
+    exact_key = _normalize_title(topic)
+    extract = ""
+    for candidate_topic in _search_topics(question, topic, resolved_location):
+        candidates = _search(candidate_topic)
+        # A remembered location must not hide a general definition. Filter only
+        # the location-specific search phrases; "Strategy" stays available.
+        if resolved_location and resolved_location.lower() in candidate_topic.lower():
+            candidates = [
+                item
+                for item in candidates
+                if location_matches(
+                    resolved_location,
+                    f"{item.get('title') or ''} {(item.get('extract') or '')[:500]}",
+                )
+            ]
+        for item in candidates:
+            if _normalize_title(item.get("title") or "") == exact_key:
+                extract = _trim(str(item.get("extract") or ""))
+                break
+        if extract:
+            break
+
+    CACHE[key] = extract
+    return extract or None
 
 
 def evidence(
@@ -583,6 +633,7 @@ def evidence(
 __all__ = [
     "Evidence",
     "answer",
+    "concept_answer",
     "detect_location",
     "evidence",
     "location_matches",

@@ -929,6 +929,7 @@ def _score_case(
     answer: str,
     wiki_calls: Sequence[str],
     evidence: Optional[wikipedia.Evidence],
+    concept_calls: Sequence[str] = (),
 ) -> EvalResult:
     lowered = answer.lower()
     failures: List[str] = []
@@ -946,11 +947,18 @@ def _score_case(
     else:
         score += 1
 
-    if bool(wiki_calls) == case.expect_wikipedia:
+    # Definitions always check the exact article now. Only cases that
+    # explicitly expect a Wikipedia answer count that check as a Wikipedia
+    # route; on-topic cards may check internally without being replaced.
+    used_wikipedia = bool(wiki_calls) or (
+        case.expect_wikipedia and bool(concept_calls)
+    )
+    if used_wikipedia == case.expect_wikipedia:
         score += 1
     else:
         failures.append(
-            f"wikipedia expected={case.expect_wikipedia}, calls={len(wiki_calls)}"
+            f"wikipedia expected={case.expect_wikipedia}, "
+            f"calls={len(wiki_calls)}, concept_checks={len(concept_calls)}"
         )
 
     if case.evidence_topic:
@@ -990,11 +998,18 @@ def run_sweep(
     ):
         for case in selected:
             wiki_calls: List[str] = []
+            concept_calls: List[str] = []
             evidence: Dict[str, wikipedia.Evidence] = {}
 
-            def tracked_lookup(question: str) -> Optional[str]:
+            def tracked_lookup(question: str, **kwargs) -> Optional[str]:
                 wiki_calls.append(question)
                 return lookup(question)
+
+            real_concept_lookup = graph_rag.wikipedia_concept_answer
+
+            def tracked_concept_lookup(question: str, **kwargs) -> Optional[str]:
+                concept_calls.append(question)
+                return real_concept_lookup(question, **kwargs)
 
             def collect_evidence(question: str, answer_text: str) -> None:
                 evidence[case.name] = wikipedia.evidence(
@@ -1003,7 +1018,14 @@ def run_sweep(
                     topic=case.evidence_topic,
                 )
 
-            with patch.object(graph_rag, "wikipedia_answer", side_effect=tracked_lookup):
+            with (
+                patch.object(graph_rag, "wikipedia_answer", side_effect=tracked_lookup),
+                patch.object(
+                    graph_rag,
+                    "wikipedia_concept_answer",
+                    side_effect=tracked_concept_lookup,
+                ),
+            ):
                 answer = graph_rag.answer(
                     case.question,
                     list(case.rows),
@@ -1018,6 +1040,7 @@ def run_sweep(
                 answer,
                 wiki_calls,
                 evidence.get(case.name),
+                concept_calls,
             ))
 
     return EvaluationReport(tuple(results))
