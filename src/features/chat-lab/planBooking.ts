@@ -10,7 +10,7 @@ import { parseFlowchartSteps } from '../../data/flowchart';
 import type { SampleTask } from '../../data/sampleTasks';
 import { buildSampleTask } from '../../data/taskFactory';
 import { parseTaskDraft } from '../../data/taskCreation';
-import type { PythonPlanTask } from '../ml-lab/pythonApi';
+import type { PythonBookingState, PythonPlanTask } from '../ml-lab/pythonApi';
 
 const optionalText = (value?: string): string | undefined => {
   const text = String(value || '').trim();
@@ -171,4 +171,57 @@ export function bookingConfirmation(tasks: SampleTask[]): string {
   }
   const titles = tasks.map((task) => `"${task.title}"`).join(', ');
   return `All set — I booked ${tasks.length} tasks: ${titles}.`;
+}
+
+/** The same final question the personal-task draft asks, before any booking. */
+export const FLOWCHART_QUESTION =
+  'Would you like a flowchart for this task? Reply `yes` with steps like `Research -> Build -> Review`, or `no`.';
+
+const DECLINE_FLOWCHART_RE =
+  /^(?:no|n|skip|none|skip\s+(?:it|that|this|flowchart|steps?)|without(?:\s+(?:a|any)\s+(?:flowchart|steps?))?|no\s+(?:flowchart|steps?)|don'?t\s+want(?:\s+(?:a|any)\s+(?:flowchart|steps?))?)[.!]?$/i;
+const ACCEPT_FLOWCHART_RE = /^(?:yes|y|yeah|yep|sure|ok(?:ay)?|please|with|add|include)\b/i;
+
+/**
+ * Continue an offline single-task booking through its flowchart question.
+ * Keeps the "booked" wording while matching the Python clarification flow.
+ */
+export function applyOfflineFlowchartReply(
+  booking: PythonBookingState,
+  reply: string
+): { tasks: PythonPlanTask[]; question: string | null } {
+  const tasks = booking.tasks.map((task) => ({ ...task }));
+  const index = booking.pending?.taskIndex ?? 0;
+  const task = tasks[index] ?? tasks[0];
+  if (!task) {
+    return { tasks, question: 'I lost that task. Please send the details again.' };
+  }
+
+  const text = String(reply || '').trim();
+  if (DECLINE_FLOWCHART_RE.test(text)) {
+    task.flowchartSteps = [];
+    return { tasks, question: null };
+  }
+
+  const steps = text
+    .replace(ACCEPT_FLOWCHART_RE, '')
+    .replace(
+      /^\s*(?:with\s+)?(?:a\s+)?(?:steps?|flowchart|flow\s*chart|workflow)\s*(?:like|:)?\s*/i,
+      ''
+    )
+    .split('->')
+    .map((step) => step.trim())
+    .filter(Boolean)
+    .slice(0, 8);
+  if (steps.length >= 2) {
+    task.flowchartSteps = steps;
+    return { tasks, question: null };
+  }
+  if (ACCEPT_FLOWCHART_RE.test(text)) {
+    return {
+      tasks,
+      question:
+        'Send the flowchart steps like `Research -> Build -> Review`, or say `skip flowchart`.',
+    };
+  }
+  return { tasks, question: FLOWCHART_QUESTION };
 }

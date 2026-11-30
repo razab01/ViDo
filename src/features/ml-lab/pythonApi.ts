@@ -218,7 +218,7 @@ export interface PythonBookingState {
   tasks: PythonPlanTask[];
   pending?: {
     taskIndex: number;
-    field: 'title' | 'dueDate' | 'startDate' | 'dueTime';
+    field: 'title' | 'dueDate' | 'startDate' | 'dueTime' | 'flowchart';
     question: string;
   };
 }

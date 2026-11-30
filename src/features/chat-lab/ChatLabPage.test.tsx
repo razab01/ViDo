@@ -774,6 +774,27 @@ describe('ChatLabPage', () => {
     expect(mockedLocal).not.toHaveBeenCalled();
   });
 
+  it('asks for a flowchart before completing an offline booking', async () => {
+    mockedAvailable.mockResolvedValue(false);
+    const onCreateTask = vi.fn();
+    render(<ChatLabPage onCreateTask={onCreateTask} />);
+    await screen.findByText('Start a conversation');
+
+    sendMessage('hey book a task');
+    expect(await screen.findByText('What should I call the task?')).toBeInTheDocument();
+
+    sendMessage('book a task for morning walk tomorrow at 4am');
+    expect(await screen.findByText(/would you like a flowchart/i)).toBeInTheDocument();
+    expect(onCreateTask).not.toHaveBeenCalled();
+
+    sendMessage('no');
+    expect(await screen.findByText(/All set — I booked "morning walk"/)).toBeInTheDocument();
+    expect(onCreateTask).toHaveBeenCalledTimes(1);
+    expect(onCreateTask).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'morning walk', dueTime: '04:00' })
+    );
+  });
+
   it('books an attachment without posting the loaded-document aside', async () => {
     mockedAnswer.mockImplementationOnce(async (_input, onResult) => {
       onResult?.({

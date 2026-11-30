@@ -46,7 +46,9 @@ import {
 } from '../ml-lab/mlStore';
 import { answerLocally, resolveQuestion, type ChatTurn } from './chatBrain';
 import {
+  applyOfflineFlowchartReply,
   bookingConfirmation,
+  FLOWCHART_QUESTION,
   isGraphBookingRequest,
   localBookingTasks,
   plannedTaskToSampleTask,
@@ -443,6 +445,51 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
       // narrowed to null by TypeScript because the assignment is indirect.
       const pythonResultRef: { current: PythonAnswerResult | null } = { current: null };
 
+      // Offline flowchart answers resume a single-task booking without the
+      // Python service, matching the same one-question-at-a-time flow.
+      if (
+        !pythonAvailable &&
+        graphBookingActive &&
+        currentThread.booking?.pending?.field === 'flowchart'
+      ) {
+        const result = applyOfflineFlowchartReply(
+          currentThread.booking,
+          resolved
+        );
+        if (result.question) {
+          setThreadBooking(userId, currentThread.id, {
+            ...currentThread.booking,
+            tasks: result.tasks,
+          });
+          patchMessage(userId, currentThread.id, pendingMessage.id, {
+            text: result.question,
+            pending: false,
+          });
+          return;
+        }
+        if (!onCreateTask) {
+          setThreadBooking(userId, currentThread.id, null);
+          patchMessage(userId, currentThread.id, pendingMessage.id, {
+            text: 'I found the task details, but task creation is not available in this workspace.',
+            pending: false,
+          });
+          return;
+        }
+        const localCreated = result.tasks.map((task) =>
+          plannedTaskToSampleTask(task)
+        );
+        localCreated.forEach((task) => {
+          onCreateTask(task);
+          setThreadLastTask(userId, currentThread.id, task);
+        });
+        setThreadBooking(userId, currentThread.id, null);
+        patchMessage(userId, currentThread.id, pendingMessage.id, {
+          text: bookingConfirmation(localCreated),
+          pending: false,
+        });
+        return;
+      }
+
       // Offline booking keeps the same friendly flow for a single described
       // task; document bookings still need the Python extractor.
       if (graphBookingRequest && !pythonAvailable && !graphBookingActive) {
@@ -456,7 +503,22 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
         const localTasks = localBookingTasks(resolved);
         if (!localTasks) {
           patchMessage(userId, currentThread.id, pendingMessage.id, {
-            text: 'Tell me what you’d like to book and when — like `book a task for morning walk tomorrow at 4am`.',
+            text: 'What should I call the task?',
+            pending: false,
+          });
+          return;
+        }
+        if (localTasks.length === 1 && !(localTasks[0].flowchartSteps ?? []).length) {
+          setThreadBooking(userId, currentThread.id, {
+            tasks: localTasks,
+            pending: {
+              taskIndex: 0,
+              field: 'flowchart',
+              question: FLOWCHART_QUESTION,
+            },
+          });
+          patchMessage(userId, currentThread.id, pendingMessage.id, {
+            text: FLOWCHART_QUESTION,
             pending: false,
           });
           return;

@@ -230,6 +230,21 @@ _FLOWCHART_RE = re.compile(
     rf"(?P<steps>{_FLOWCHART_TOKEN}(?:\s*->\s*{_FLOWCHART_TOKEN}){{1,8}})",
     re.I,
 )
+_FLOWCHART_QUESTION = (
+    "Would you like a flowchart for this task? Reply `yes` with steps like "
+    "`Research -> Build -> Review`, or `no`."
+)
+_DECLINE_FLOWCHART_RE = re.compile(
+    r"^(?:no|n|skip|none|skip\s+(?:it|that|this|flowchart|steps?)|"
+    r"without(?:\s+(?:a|any)\s+(?:flowchart|steps?))?|"
+    r"no\s+(?:flowchart|steps?)|"
+    r"don'?t\s+want(?:\s+(?:a|any)\s+(?:flowchart|steps?))?)\s*[.!]?$",
+    re.I,
+)
+_ACCEPT_FLOWCHART_RE = re.compile(
+    r"^(?:yes|y|yeah|yep|sure|ok(?:ay)?|please|with|add|include)\b",
+    re.I,
+)
 _TRAILED_CATEGORY_RE = re.compile(r"(?:^|[,;]\s*)(work|home|personal)\s*$", re.I)
 _FILLER_RE = re.compile(
     r"^(?:(?:ok|okay|so|now|and|well|please|hey|hi|yes|yeah|yep|sure)\b[\s,.:-]*)*",
@@ -942,10 +957,30 @@ def _title_from_reply(reply: str, today: date) -> str:
     """Find a task name in a spoken clarification without echoing the boilerplate."""
     cleaned = _DATE_RE.sub(" ", str(reply or ""))
     cleaned = _TIME_RE.sub(" ", cleaned)
+    cleaned = re.sub(
+        r"\s+(?:for|about|as|on|at|to|from|in|of)\b\s*$",
+        " ",
+        cleaned,
+        flags=re.I,
+    )
     cleaned = _BOOKING_REPLY_LEAD_IN_RE.sub("", cleaned, count=1)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" \t-–—:;,|")
     marker = _TITLE_MARKER_RE.match(cleaned)
     return _clean_title(marker.group("title") if marker else cleaned)
+
+
+def _flowchart_steps_from_reply(reply: str) -> List[str]:
+    """Read arrow-separated steps from a spoken flowchart confirmation."""
+
+    match = _FLOWCHART_RE.search(str(reply or ""))
+    if not match:
+        return []
+    steps: List[str] = []
+    for raw in re.split(r"\s*->\s*", match.group("steps")):
+        step = _clean_title(raw)
+        if step:
+            steps.append(step)
+    return steps[:8]
 
 
 def _next_gap(tasks: List[Dict[str, Any]], today: date) -> Optional[Dict[str, Any]]:
@@ -1030,6 +1065,13 @@ def _next_gap(tasks: List[Dict[str, Any]], today: date) -> Optional[Dict[str, An
                     "Try 6 a.m., 9:30 pm, or 17:00."
                 ),
             }
+
+    # A single described task gets the same final flowchart question as the
+    # personal-task draft. Multi-item plan bookings stay batched and are not
+    # interrupted with one flowchart decision per item.
+    if len(tasks) == 1 and not tasks[0].get("_flowchartConfirmed"):
+        if not tasks[0].get("flowchartSteps"):
+            return {"taskIndex": 0, "field": "flowchart", "question": _FLOWCHART_QUESTION}
     return None
 
 
@@ -1054,6 +1096,7 @@ def _advance(
         answer = f"{prefix} {answer}"
     for task in tasks:
         task.pop("_needsTime", None)
+        task.pop("_flowchartConfirmed", None)
     return BookingPlan(answer, tasks, None)
 
 
@@ -1152,6 +1195,26 @@ def _apply_reply(
             tasks[index]["dueDate"] = dates[0][1]
         return None
 
+    if field == "flowchart":
+        index = int(pending.get("taskIndex") or 0)
+        if not 0 <= index < len(tasks):
+            return "I lost that task. Please send the details again."
+        if _DECLINE_FLOWCHART_RE.fullmatch(text):
+            tasks[index]["_flowchartConfirmed"] = True
+            tasks[index]["flowchartSteps"] = []
+            return None
+        steps = _flowchart_steps_from_reply(text)
+        if steps:
+            tasks[index]["_flowchartConfirmed"] = True
+            tasks[index]["flowchartSteps"] = steps
+            return None
+        if _ACCEPT_FLOWCHART_RE.match(text):
+            return (
+                "Send the flowchart steps like `Research -> Build -> Review`, "
+                "or say `skip flowchart`."
+            )
+        return _FLOWCHART_QUESTION
+
     return "Could you add that detail again?"
 
 
@@ -1210,10 +1273,9 @@ def plan(
             if _DOCUMENT_REFERENCE_ONLY_RE.fullmatch(source):
                 source = ""
         if not source:
-            return BookingPlan(
-                "Tell me what you’d like to book and when — like "
-                "`book a task for morning walk tomorrow at 4am`."
-            )
+            # Start the same one-question-at-a-time draft used for personal
+            # tasks instead of showing the user a sentence to copy.
+            return _advance([{"title": ""}], today)
 
     tasks = extract_plan_tasks(source, today)
     if not tasks:

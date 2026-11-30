@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { getTodayDateString } from '../../utils/dateUtils';
-import type { PythonPlanTask } from '../ml-lab/pythonApi';
+import type { PythonBookingState, PythonPlanTask } from '../ml-lab/pythonApi';
 import {
+  applyOfflineFlowchartReply,
   bookingConfirmation,
+  FLOWCHART_QUESTION,
   isDocumentBookingRequest,
   isGraphBookingRequest,
   localBookingTasks,
@@ -110,5 +112,28 @@ describe('planBooking', () => {
         dueTime: '04:00',
       })
     );
+  });
+
+  it('asks for a flowchart before completing an offline booking', () => {
+    const booking: PythonBookingState = {
+      tasks: [{ title: 'morning walk', dueDate: dueDate(), dueTime: '04:00' }],
+      pending: {
+        taskIndex: 0,
+        field: 'flowchart',
+        question: FLOWCHART_QUESTION,
+      },
+    };
+
+    const declined = applyOfflineFlowchartReply(booking, 'no');
+    expect(declined.question).toBeNull();
+    expect(declined.tasks[0].flowchartSteps).toEqual([]);
+
+    const accepted = applyOfflineFlowchartReply(booking, 'yes Plan -> Build -> Review');
+    expect(accepted.question).toBeNull();
+    expect(accepted.tasks[0].flowchartSteps).toEqual(['Plan', 'Build', 'Review']);
+
+    const needsSteps = applyOfflineFlowchartReply(booking, 'yes');
+    expect(needsSteps.question).toMatch(/send the flowchart steps/i);
+    expect(booking.tasks[0].flowchartSteps).toBeUndefined();
   });
 });

@@ -1186,13 +1186,20 @@ class PlanBookingTests(unittest.TestCase):
             }
         ]
 
-        result = graph_rag.answer_with_booking(
+        first = graph_rag.answer_with_booking(
             "hey book a task for morning walk for tomorrow at 4am",
             [],
             [],
             documents=documents,
         )
 
+        self.assertNotIn("actions", first)
+        self.assertEqual(first["booking"]["pending"]["field"], "flowchart")
+        self.assertNotIn("Meeting Plans Handbook", first["answer"])
+
+        result = graph_rag.answer_with_booking(
+            "no", [], [], documents=documents, booking=first["booking"]
+        )
         self.assertEqual(result["actions"]["type"], "book_plans")
         self.assertEqual(len(result["actions"]["tasks"]), 1)
         task = result["actions"]["tasks"][0]
@@ -1204,8 +1211,14 @@ class PlanBookingTests(unittest.TestCase):
             self.assertNotIn(badge, result["answer"])
 
     def test_spoken_booking_transcript_keeps_a_clean_title(self):
-        result = graph_rag.answer_with_booking(
+        first = graph_rag.answer_with_booking(
             "Book a task for morning walk tomorrow at 4am.", [], []
+        )
+        self.assertEqual(first["booking"]["pending"]["field"], "flowchart")
+        self.assertEqual(first["booking"]["tasks"][0]["title"], "morning walk")
+
+        result = graph_rag.answer_with_booking(
+            "no", [], [], booking=first["booking"]
         )
         self.assertEqual(result["actions"]["type"], "book_plans")
         task = result["actions"]["tasks"][0]
@@ -1231,8 +1244,16 @@ class PlanBookingTests(unittest.TestCase):
             now=date(2026, 11, 28),
         )
         self.assertIsNotNone(second)
-        self.assertNotIn("booking", second.as_response())
-        actions = second.as_response()["actions"]
+        self.assertNotIn("actions", second.as_response())
+        self.assertEqual(second.booking["pending"]["field"], "flowchart")
+        self.assertEqual(second.booking["tasks"][0]["title"], "Morning Walk")
+
+        third = plan_booking.plan(
+            "no", booking=second.booking, now=date(2026, 11, 28)
+        )
+        self.assertIsNotNone(third)
+        self.assertNotIn("booking", third.as_response())
+        actions = third.as_response()["actions"]
         self.assertEqual(actions["type"], "book_plans")
         self.assertEqual(len(actions["tasks"]), 1)
         task = actions["tasks"][0]
@@ -1255,25 +1276,83 @@ class PlanBookingTests(unittest.TestCase):
             [],
             booking=first["booking"],
         )
-        self.assertNotIn("booking", second)
-        self.assertEqual(second["actions"]["type"], "book_plans")
-        task = second["actions"]["tasks"][0]
+        self.assertNotIn("actions", second)
+        self.assertEqual(second["booking"]["pending"]["field"], "flowchart")
+        self.assertNotIn("closest records", second["answer"])
+
+        third = graph_rag.answer_with_booking(
+            "no", [], [], booking=second["booking"]
+        )
+        self.assertNotIn("booking", third)
+        self.assertEqual(third["actions"]["type"], "book_plans")
+        task = third["actions"]["tasks"][0]
         self.assertEqual(task["title"], "Morning Walk")
         self.assertEqual(task["dueTime"], "06:00")
-        self.assertNotIn("closest records", second["answer"])
+        self.assertNotIn("closest records", third["answer"])
         for badge in ("Python", "Local", "Wikipedia", "arXiv", "source:"):
-            self.assertNotIn(badge, second["answer"])
+            self.assertNotIn(badge, third["answer"])
 
-    def test_book_a_plan_without_details_asks_for_the_plan(self):
+    def test_book_a_plan_without_details_asks_one_question_at_a_time(self):
         result = graph_rag.answer_with_booking("book a plan", [], [])
         self.assertNotIn("actions", result)
-        self.assertNotIn("booking", result)
-        self.assertIn("Tell me what you’d like to book", result["answer"])
+        self.assertEqual(result["booking"]["pending"]["field"], "title")
+        self.assertIn("What should I call this task", result["answer"])
+        self.assertNotIn("Tell me what you’d like to book", result["answer"])
+        self.assertNotIn("like book a task", result["answer"])
         self.assertNotIn("closest records", result["answer"])
 
+    def test_booking_transcript_asks_one_question_at_a_time_and_a_flowchart(self):
+        first = graph_rag.answer_with_booking("hey book a task", [], [])
+        self.assertNotIn("actions", first)
+        self.assertEqual(first["booking"]["pending"]["field"], "title")
+        self.assertEqual(first["answer"], "What should I call this task?")
+        self.assertNotIn("like book a task", first["answer"])
+
+        second = graph_rag.answer_with_booking(
+            "book a task for morning walk tomorrow at 4am",
+            [],
+            [],
+            booking=first["booking"],
+        )
+        self.assertNotIn("actions", second)
+        self.assertEqual(second["booking"]["pending"]["field"], "flowchart")
+        self.assertEqual(second["booking"]["tasks"][0]["title"], "morning walk")
+        self.assertEqual(second["booking"]["tasks"][0]["dueTime"], "04:00")
+        self.assertIn("flowchart", second["answer"].lower())
+
+        third = graph_rag.answer_with_booking(
+            "no", [], [], booking=second["booking"]
+        )
+        self.assertNotIn("booking", third)
+        task = third["actions"]["tasks"][0]
+        self.assertEqual(task["title"], "morning walk")
+        self.assertEqual(task["dueDate"], (date.today() + timedelta(days=1)).isoformat())
+        self.assertEqual(task["dueTime"], "04:00")
+        self.assertEqual(task["flowchartSteps"], [])
+
+    def test_booking_attaches_flowchart_steps_when_the_user_supplies_them(self):
+        first = graph_rag.answer_with_booking(
+            "book a task for launch tomorrow at 9am", [], []
+        )
+        second = graph_rag.answer_with_booking(
+            "yes Plan -> Build -> Review", [], [], booking=first["booking"]
+        )
+        self.assertNotIn("booking", second)
+        self.assertEqual(
+            second["actions"]["tasks"][0]["flowchartSteps"],
+            ["Plan", "Build", "Review"],
+        )
+
     def test_book_a_plan_with_details_books_only_the_described_task(self):
-        result = graph_rag.answer_with_booking(
+        first = graph_rag.answer_with_booking(
             "book a plan for tomorrow 4am as meet with US investors", [], []
+        )
+        self.assertNotIn("actions", first)
+        self.assertEqual(first["booking"]["pending"]["field"], "flowchart")
+        self.assertIn("flowchart", first["answer"].lower())
+
+        result = graph_rag.answer_with_booking(
+            "no", [], [], booking=first["booking"]
         )
         self.assertEqual(result["actions"]["type"], "book_plans")
         self.assertEqual(len(result["actions"]["tasks"]), 1)
