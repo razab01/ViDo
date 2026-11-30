@@ -55,6 +55,30 @@ COMMON_TYPOS = (
 # the article that matches the meaning people usually ask about.
 TOPIC_ALIASES = {"blue chip": "Blue chip (stock market)"}
 
+# When a person states where they live ("I am from India", "how do I do this in
+# India"), evidence must be chosen for that place. Without this, a general task
+# such as vehicle registration can silently resolve to a US state page.
+LOCATION_ALIASES: Dict[str, Tuple[str, ...]] = {
+    "India": ("india", "indian"),
+    "United States": ("united states", "u.s.a.", "usa", "u.s.", "us", "america", "american"),
+    "United Kingdom": ("united kingdom", "u.k.", "uk", "britain", "british", "england"),
+    "Canada": ("canada", "canadian"),
+    "Australia": ("australia", "australian"),
+    "Germany": ("germany", "german"),
+    "France": ("france", "french"),
+    "Spain": ("spain", "spanish"),
+    "Japan": ("japan", "japanese"),
+    "China": ("china", "chinese"),
+    "Brazil": ("brazil", "brazilian"),
+    "Pakistan": ("pakistan", "pakistani"),
+    "Bangladesh": ("bangladesh", "bangladeshi"),
+    "Nepal": ("nepal", "nepali"),
+    "Sri Lanka": ("sri lanka", "sri lankan"),
+    "Singapore": ("singapore", "singaporean"),
+    "South Africa": ("south africa", "south african"),
+    "Nigeria": ("nigeria", "nigerian"),
+}
+
 # Evidence checks are internal. They never become part of the chat answer.
 EVIDENCE_STOP_WORDS = {
     "about", "an", "and", "are", "as", "at", "describe", "explain", "for", "how",
@@ -96,6 +120,43 @@ def strip_leading_fillers(question: str) -> str:
 
 def _normalize_title(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", str(text or "").lower())).strip()
+
+
+def _alias_pattern(alias: str) -> str:
+    """Match a place name without also matching it inside a longer word."""
+
+    return rf"(?<!\w){re.escape(alias)}(?!\w)"
+
+
+def detect_location(question: str) -> Optional[str]:
+    """Return a explicitly stated location, never a guess from the task topic."""
+
+    text = str(question or "").lower()
+    for location, aliases in LOCATION_ALIASES.items():
+        for alias in sorted(aliases, key=len, reverse=True):
+            pattern = (
+                rf"(?:from|in|based\s+in|living\s+in|located\s+in|here\s+in)"
+                rf"\s+(?:the\s+)?{_alias_pattern(alias)}"
+            )
+            if re.search(pattern, text):
+                return location
+            # A location stated on its own at the start is still explicit.
+            if re.search(rf"^\s*(?:for\s+)?{_alias_pattern(alias)}", text):
+                return location
+    return None
+
+
+def location_matches(location: Optional[str], text: str) -> bool:
+    """Whether a candidate article is actually about the stated location."""
+
+    if not location:
+        return True
+    lowered = str(text or "").lower()
+    aliases = LOCATION_ALIASES.get(location, (str(location or "").lower(),))
+    for alias in sorted(aliases, key=len, reverse=True):
+        if re.search(_alias_pattern(alias), lowered):
+            return True
+    return False
 
 
 def _hf_tokens(text: str) -> List[str]:
@@ -231,6 +292,7 @@ def _best_extract(question: str, topic: str, candidates: Sequence[dict]) -> Opti
     query_tokens = set(_hf_tokens(question)) | set(_hf_tokens(topic))
     if not query_tokens:
         return None
+    location = detect_location(question)
 
     # When Wikipedia has the exact article, it beats shorter parenthetical
     # pages such as "Photosynthesis (board game)". Disambiguation pages were
@@ -254,6 +316,12 @@ def _best_extract(question: str, topic: str, candidates: Sequence[dict]) -> Opti
 
         score = 4 * len(query_tokens & title_tokens) + len(query_tokens & body_tokens)
         score += max(0, 10 - int(candidate.get("rank", 10))) * 2
+        if location:
+            # Location stated by the person outranks a page that only mentions
+            # the topic in a different country or state.
+            score += 18 if location_matches(location, title) else 6
+            if not location_matches(location, f"{title} {extract[:500]}"):
+                score -= 40
 
         exact = bool(topic_key) and title_key == topic_key
         preferred = bool(preferred_key) and title_key == preferred_key
@@ -300,8 +368,26 @@ def _trim(text: str) -> str:
 def _search_topics(question: str, topic: str) -> List[str]:
     """Try the best-known article first, then the literal topic and role rephrasings."""
     preferred = TOPIC_ALIASES.get(_normalize_title(topic), topic)
-    topics = [preferred]
-    if preferred != topic:
+    location = detect_location(question)
+    topics: List[str] = []
+
+    if location:
+        # "Submit Vehicle Registration Renewal in India" is a poor article
+        # title, while "vehicle registration in India" finds the right page.
+        core = re.sub(
+            r"\b(?:submit|submission|renew|renewal|apply|application|file|filing|"
+            r"complete|finish|book|schedule|create|setup|set up|task|form)\b",
+            " ",
+            topic,
+            flags=re.I,
+        )
+        core = _normalize_title(core)
+        if len(core) >= 3:
+            topics.extend([f"{core} in {location}", f"{core} {location}"])
+        topics.extend([f"{topic} in {location}", f"{topic} {location}"])
+
+    topics.append(preferred)
+    if preferred != topic and topic not in topics:
         topics.append(topic)
     match = re.search(
         r"\b(president|prime minister|king|queen|chancellor)\s+of\s+([a-z][\w\s-]+)",
@@ -317,8 +403,17 @@ def _search_topics(question: str, topic: str) -> List[str]:
 
 
 def _evidence_for_topic(question: str, topic: str) -> Tuple[Optional[str], Optional[str]]:
+    location = detect_location(question)
     for candidate_topic in _search_topics(question, topic):
         candidates = _search(candidate_topic)
+        if location:
+            candidates = [
+                item
+                for item in candidates
+                if location_matches(
+                    location, f"{item.get('title') or ''} {(item.get('extract') or '')[:500]}"
+                )
+            ]
         extract = _best_extract(question, topic, candidates)
         if extract:
             title = next(
@@ -336,7 +431,7 @@ def answer(question: str) -> Optional[str]:
     topic = topic_phrase(question)
     if len(topic) < 3 or len(topic.split()) > 8:
         return None
-    key = topic.lower()
+    key = f"{topic.lower()}|{detect_location(question) or ''}"
     if key not in CACHE:
         _, extract = _evidence_for_topic(question, topic)
         CACHE[key] = _trim(extract) if extract else ""
@@ -371,7 +466,9 @@ def evidence(question: str, answer_text: Optional[str] = None, topic: Optional[s
 __all__ = [
     "Evidence",
     "answer",
+    "detect_location",
     "evidence",
+    "location_matches",
     "strip_leading_fillers",
     "topic_phrase",
 ]

@@ -1848,6 +1848,43 @@ class WikipediaEvidenceTests(unittest.TestCase):
         for badge in evaluation.FORBIDDEN_BADGES:
             self.assertNotIn(badge, answer.lower())
 
+    def test_evidence_prefers_stated_location_over_unrelated_region(self):
+        question = "I am from India so how to do Submit Vehicle Registration Renewal in India"
+        illinois = {
+            "title": "Vehicle registration plates of Illinois",
+            "extract": (
+                "The U.S. state of Illinois first required its residents to register their "
+                "motor vehicles in 1907. Plates are issued by the Illinois Secretary of State."
+            ),
+            "rank": 0,
+        }
+        india = {
+            "title": "Vehicle registration plates of India",
+            "extract": (
+                "All motorised vehicles plying on public roads in India are tagged with a "
+                "unique registration number. The plate is issued by a Regional Transport "
+                "Office (RTO), the district-level authority in the respective state."
+            ),
+            "rank": 5,
+        }
+
+        def search(topic, limit=10):
+            if "india" in str(topic).lower():
+                return [illinois, india]
+            return [illinois]
+
+        with (
+            patch.object(wikipedia, "_search", side_effect=search),
+            patch.object(wikipedia, "_hf_tokens", side_effect=evaluation._regex_tokens),
+        ):
+            result = wikipedia.evidence(
+                question, "renew the vehicle registration", topic="Submit Vehicle Registration Renewal"
+            )
+
+        self.assertEqual(result.title, "Vehicle registration plates of India")
+        self.assertIn("Regional Transport Office", result.extract)
+        self.assertNotIn("Illinois", result.extract)
+
 
 class EvaluationHarnessTests(unittest.TestCase):
     def test_default_sweep_passes_all_offline_cases(self):
@@ -2069,6 +2106,56 @@ class TaskGuidanceTests(unittest.TestCase):
         self.assertIn("Write the outline", answer)
         self.assertNotIn("Context:", answer)
         self.assertNotIn("screenplay", answer)
+
+    def test_completion_help_follows_the_location_the_person_states(self):
+        task = {
+            "id": "t2",
+            "title": "Submit Vehicle Registration Renewal",
+            "description": "Complete online renewal form and verify proof of emissions inspection.",
+            "state": "active",
+        }
+        illinois = {
+            "title": "Vehicle registration plates of Illinois",
+            "extract": (
+                "The U.S. state of Illinois first required its residents to register their "
+                "motor vehicles in 1907. Plates are issued by the Illinois Secretary of State."
+            ),
+            "rank": 0,
+        }
+        india = {
+            "title": "Vehicle registration plates of India",
+            "extract": (
+                "All motorised vehicles plying on public roads in India are tagged with a "
+                "unique registration number. The plate is issued by a Regional Transport "
+                "Office (RTO), the district-level authority in the respective state."
+            ),
+            "rank": 5,
+        }
+
+        def search(topic, limit=10):
+            if "india" in str(topic).lower():
+                return [illinois, india]
+            return [illinois]
+
+        with (
+            patch.object(task_guidance.concept_graph, "answer", return_value=None),
+            patch.object(task_guidance.wikipedia, "_search", side_effect=search),
+            patch.object(task_guidance.wikipedia, "_hf_tokens", side_effect=evaluation._regex_tokens),
+        ):
+            answer = task_guidance.answer(
+                "I am from India so how to do Submit Vehicle Registration Renewal in India",
+                [task],
+                date(2030, 12, 1),
+            )
+
+        self.assertIsNotNone(answer)
+        self.assertIn("Submit Vehicle Registration Renewal", answer)
+        self.assertIn("India", answer)
+        self.assertIn("Regional Transport Office", answer)
+        for stale in ("Illinois", "U.S. state", "Secretary of State"):
+            self.assertNotIn(stale, answer)
+        for badge in ("Wikipedia", "arXiv", "Python", "Local", "Source:"):
+            self.assertNotIn(badge, answer)
 
     def test_completion_help_still_works_when_lookups_fail(self):
         with patch.object(task_guidance.concept_graph, "answer", return_value=None), patch.object(

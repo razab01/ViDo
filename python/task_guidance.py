@@ -283,10 +283,10 @@ def _clean_context(value: Any) -> str:
     kept: List[str] = []
     for sentence in re.split(r"(?<=[.!?])\s+", text):
         sentence = sentence.strip()
-        if not sentence or len(sentence) > 300:
+        if not sentence or len(sentence) > 420:
             continue
         candidate = " ".join([*kept, sentence])
-        if len(candidate) > 300:
+        if len(candidate) > 420:
             break
         kept.append(sentence)
     return " ".join(kept)
@@ -323,6 +323,19 @@ def _relevant_context(text: str, topic: str, task: dict, source_title: str = "")
         token for token in tokens if re.search(rf"\b{re.escape(token)}\b", haystack)
     }
     return len(overlap) >= 2
+
+
+def _location_compatible(location: Optional[str], text: str) -> bool:
+    """Never show another country's facts after the person states their own."""
+
+    if not location:
+        return True
+    if wikipedia.location_matches(location, text):
+        return True
+    for other in wikipedia.LOCATION_ALIASES:
+        if other != location and wikipedia.location_matches(other, text):
+            return False
+    return True
 
 
 def _topic_from_task(task: dict) -> str:
@@ -386,6 +399,7 @@ def completion_answer(question: str, task: dict) -> str:
         parts.append(f"You have already noted: {notes[-1]}.")
 
     topic = _topic_from_task(task)
+    location = wikipedia.detect_location(question)
     context_lines: List[str] = []
     if topic:
         try:
@@ -393,7 +407,11 @@ def completion_answer(question: str, task: dict) -> str:
         except Exception:
             graph_text = None
         graph_context = _clean_context(graph_text)
-        if graph_context and _relevant_context(graph_context, topic, task):
+        if (
+            graph_context
+            and _relevant_context(graph_context, topic, task)
+            and _location_compatible(location, graph_context)
+        ):
             context_lines.append(graph_context)
 
         try:
@@ -402,11 +420,13 @@ def completion_answer(question: str, task: dict) -> str:
             evidence = None
         if evidence and evidence.supported and evidence.extract:
             web_context = _clean_context(evidence.extract)
+            source_text = f"{_clean_text(evidence.title)} {web_context}"
             if (
                 web_context
                 and _relevant_context(
                     web_context, topic, task, _clean_text(evidence.title)
                 )
+                and _location_compatible(location, source_text)
                 and web_context.lower() not in {
                     item.lower() for item in context_lines
                 }
