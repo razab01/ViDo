@@ -993,16 +993,10 @@ def _next_gap(tasks: List[Dict[str, Any]], today: date) -> Optional[Dict[str, An
             task["title"] = title
         else:
             task["title"] = ""
-            needs_time = any(item.get("_needsTime") for item in tasks)
-            question = (
-                "What should I call this task, and what time should I use?"
-                if needs_time
-                else "What should I call this task?"
-            )
             return {
                 "taskIndex": index,
                 "field": "title",
-                "question": question,
+                "question": "What should I call this task?",
             }
 
         ambiguous = task.pop("ambiguousDates", None)
@@ -1128,8 +1122,6 @@ def _apply_reply(
             return "I lost that task. Please send the details again."
         title = _title_from_reply(text, today)
         if not title:
-            if tasks[index].get("_needsTime"):
-                return "What should I call this task, and what time should I use?"
             return "What should I call this task?"
         tasks[index]["title"] = title
         if time_value:

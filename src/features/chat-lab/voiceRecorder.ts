@@ -52,6 +52,10 @@ export interface StartVoiceRecordingOptions {
   onLevel?: (level: number) => void;
   /** Only room noise was heard: restart listening without an ASR round trip. */
   onNoSpeech?: () => void;
+  /** First real voice frame: lets a reply stop talking and accept a barge-in. */
+  onVoiceStart?: () => void;
+  /** Ignore early speech frames while the assistant's own reply is fading. */
+  ignoreVoiceMs?: number;
 }
 
 const clamp = (value: number, min: number, max: number) =>
@@ -79,6 +83,8 @@ export const startVoiceRecording = async ({
   onReady,
   onLevel,
   onNoSpeech,
+  onVoiceStart,
+  ignoreVoiceMs = 0,
 }: StartVoiceRecordingOptions): Promise<VoiceRecorderHandle> => {
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
     throw new Error('Voice capture is not available in this browser.');
@@ -263,9 +269,13 @@ export const startVoiceRecording = async ({
 
       if (!heardVoice) {
         voiceFrames = voiced ? voiceFrames + 1 : 0;
-        if (voiceFrames >= SPEECH_START_FRAMES) {
+        if (
+          voiceFrames >= SPEECH_START_FRAMES &&
+          now - startedAt >= ignoreVoiceMs
+        ) {
           heardVoice = true;
           quietMs = 0;
+          onVoiceStart?.();
         } else {
           if (!voiced) {
             noiseRms = noiseRms * 0.98 + Math.min(rms, noiseRms * 4) * 0.02;

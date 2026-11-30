@@ -190,9 +190,11 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
   const endRef = useRef<HTMLDivElement | null>(null);
   const documentInputRef = useRef<HTMLInputElement | null>(null);
   const recorderRef = useRef<{ stop: (discard?: boolean) => void } | null>(null);
+  const recordingPendingRef = useRef(false);
   const voiceChatRef = useRef(false);
   const voiceAvailableRef = useRef<boolean | null>(null);
   const speakingRef = useRef(false);
+  const speechRunRef = useRef(0);
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const speechWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const introWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -657,6 +659,7 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
     recorderRef.current?.stop(true);
     recorderRef.current = null;
     stopSpeaking();
+    speechRunRef.current += 1;
     speakingRef.current = false;
     setSpeaking(false);
     setIntroducing(false);
@@ -704,6 +707,7 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
 
   const submitVoiceNote = async (blob: Blob, name: string) => {
     stopSpeaking();
+    speechRunRef.current += 1;
     speakingRef.current = false;
     setSpeaking(false);
     setVoiceError(null);
@@ -733,28 +737,60 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
     }
   };
 
-  const beginRecording = async (continuous: boolean) => {
-    if (busy || transcribing) return;
-    if (recorderRef.current) recorderRef.current.stop(true);
-    stopSpeaking();
-    speakingRef.current = false;
-    setSpeaking(false);
+  const beginRecording = async (continuous: boolean, bargeIn = false) => {
+    if (busy || transcribing || recordingPendingRef.current) return;
+    if (recorderRef.current) {
+      if (!bargeIn) {
+        recorderRef.current.stop(true);
+        recorderRef.current = null;
+      } else {
+        // A barge-in mic is already open; never leak a second MediaRecorder.
+        return;
+      }
+    }
+    // A barge-in microphone is opened while a reply is being spoken, so it must
+    // not cancel that reply until the person actually starts talking.
+    if (!bargeIn) {
+      stopSpeaking();
+      speechRunRef.current += 1;
+      speakingRef.current = false;
+      setSpeaking(false);
+    }
     setVoiceError(null);
-
-    let available = voiceAvailableRef.current;
-    if (available === null) {
-      available = await isPythonAvailable();
-      voiceAvailableRef.current = available;
-    }
-    if (!available) {
-      setVoiceError('Offline voice is not ready on this device yet.');
-      if (continuous) stopVoiceChat();
-      return;
-    }
+    recordingPendingRef.current = true;
 
     try {
+      let available = voiceAvailableRef.current;
+      if (available === null) {
+        available = await isPythonAvailable();
+        voiceAvailableRef.current = available;
+      }
+      if (!available) {
+        setVoiceError('Offline voice is not ready on this device yet.');
+        if (continuous) stopVoiceChat();
+        return;
+      }
+
       const recorder = await startVoiceRecording({
         continuous,
+        ...(bargeIn
+          ? {
+              // Let the assistant's last syllable fade before treating its own
+              // output as a user interruption.
+              ignoreVoiceMs: 500,
+              onVoiceStart: () => {
+                if (!speakingRef.current) return;
+                stopSpeaking();
+                speechRunRef.current += 1;
+                speakingRef.current = false;
+                setSpeaking(false);
+                if (speechWatchdogRef.current !== null) {
+                  clearTimeout(speechWatchdogRef.current);
+                  speechWatchdogRef.current = null;
+                }
+              },
+            }
+          : {}),
         onLevel: (level) => setMicLevel(level),
         onNoSpeech: () => {
           recorderRef.current = null;
@@ -780,6 +816,8 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
           ? 'Microphone access was not granted.'
           : 'Voice capture is not available in this browser.'
       );
+    } finally {
+      recordingPendingRef.current = false;
     }
   };
 
@@ -791,6 +829,7 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
       if (
         voiceChatRef.current &&
         !recorderRef.current &&
+        !recordingPendingRef.current &&
         !speakingRef.current
       ) {
         void beginRecording(true);
@@ -888,6 +927,8 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
     speakNextRef.current = false;
     speakingRef.current = true;
     setSpeaking(true);
+    const run = speechRunRef.current + 1;
+    speechRunRef.current = run;
 
     if (speechWatchdogRef.current !== null) {
       clearTimeout(speechWatchdogRef.current);
@@ -895,7 +936,7 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
     }
     let spokenDone = false;
     const finishSpeech = () => {
-      if (spokenDone) return;
+      if (spokenDone || speechRunRef.current !== run) return;
       spokenDone = true;
       if (speechWatchdogRef.current !== null) {
         clearTimeout(speechWatchdogRef.current);
@@ -917,6 +958,7 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
       next.text,
       {
         onStart: () => {
+          if (speechRunRef.current !== run) return;
           speakingRef.current = true;
           setSpeaking(true);
         },
@@ -927,6 +969,7 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
     );
     if (!started) {
       spokenDone = true;
+      speechRunRef.current += 1;
       if (speechWatchdogRef.current !== null) {
         clearTimeout(speechWatchdogRef.current);
         speechWatchdogRef.current = null;
@@ -937,7 +980,12 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
         setVoiceError('Spoken replies are not available in this browser.');
         stopVoiceChat();
       }
+      return;
     }
+
+    // Hands-free listening stays open while the reply plays, so the person can
+    // interrupt at any point instead of waiting for the agent to finish.
+    if (voiceChatRef.current) void beginRecording(true, true);
   }, [messages, thread?.id]);
 
   return (

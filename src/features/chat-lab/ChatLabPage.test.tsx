@@ -15,6 +15,7 @@ import {
   robotSpeechAvailable,
   speakReply,
   speechAvailable,
+  stopSpeaking,
   warmRobotVoice,
 } from './speech';
 import {
@@ -78,6 +79,7 @@ const mockedTranscribe = vi.mocked(transcribeAudioWithPython);
 const mockedSpeakReply = vi.mocked(speakReply);
 const mockedSpeechAvailable = vi.mocked(speechAvailable);
 const mockedRobotSpeechAvailable = vi.mocked(robotSpeechAvailable);
+const mockedStopSpeaking = vi.mocked(stopSpeaking);
 const mockedWarmRobotVoice = vi.mocked(warmRobotVoice);
 const mockedStartVoiceRecording = vi.mocked(startVoiceRecording);
 
@@ -85,6 +87,7 @@ let voiceReady:
   | ((recording: { blob: Blob; name: string }) => void)
   | undefined;
 let voiceNoSpeech: (() => void) | undefined;
+let voiceStart: (() => void) | undefined;
 const voiceStopMock = vi.fn();
 
 describe('ChatLabPage', () => {
@@ -94,16 +97,24 @@ describe('ChatLabPage', () => {
     vi.clearAllMocks();
     mockedSpeechAvailable.mockReturnValue(true);
     mockedRobotSpeechAvailable.mockReturnValue(true);
+    mockedSpeakReply.mockImplementation((_text, handlers) => {
+      handlers?.onEnd?.();
+      return true;
+    });
     localStorage.clear();
     resetChatStore();
     originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
     voiceReady = undefined;
     voiceNoSpeech = undefined;
-    mockedStartVoiceRecording.mockImplementation(async ({ onReady, onNoSpeech }) => {
-      voiceReady = onReady;
-      voiceNoSpeech = onNoSpeech;
-      return { stop: voiceStopMock };
-    });
+    voiceStart = undefined;
+    mockedStartVoiceRecording.mockImplementation(
+      async ({ onReady, onNoSpeech, onVoiceStart }) => {
+        voiceReady = onReady;
+        voiceNoSpeech = onNoSpeech;
+        voiceStart = onVoiceStart;
+        return { stop: voiceStopMock };
+      }
+    );
     mockedAvailable.mockResolvedValue(true);
     mockedClassify.mockResolvedValue(null as unknown as ConversePolicyResult);
     mockedAnswer.mockResolvedValue('Spain has no president; the head of state is King Felipe VI.');
@@ -665,6 +676,170 @@ describe('ChatLabPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /stop voice chat/i }));
     expect(voiceStopMock).toHaveBeenCalledWith(true);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('walks a spoken date-only booking through title, time, flowchart, then creation', async () => {
+    const dueDate = tomorrowDateString();
+    const onCreateTask = vi.fn();
+    mockedAnswer.mockImplementation(async (input, onResult) => {
+      const booking = input.booking as
+        | {
+            pending?: { field?: string };
+            tasks?: Array<{ title?: string }>;
+          }
+        | null
+        | undefined;
+      const field = booking?.pending?.field;
+      if (!booking) {
+        expect(input.question).toBe('book a task for tomorrow');
+        onResult?.({
+          actions: null,
+          booking: {
+            tasks: [{ title: '', dueDate }],
+            pending: {
+              taskIndex: 0,
+              field: 'title',
+              question: 'What should I call this task?',
+            },
+          },
+        });
+        return 'What should I call this task?';
+      }
+      if (field === 'title') {
+        expect(input.question).toBe('morning walk');
+        onResult?.({
+          actions: null,
+          booking: {
+            tasks: [{ title: 'morning walk', dueDate, dueTime: '' }],
+            pending: {
+              taskIndex: 0,
+              field: 'dueTime',
+              question: 'What time should I use for "morning walk"?',
+            },
+          },
+        });
+        return 'What time should I use for "morning walk"?';
+      }
+      if (field === 'dueTime') {
+        expect(input.question).toBe('6 am');
+        onResult?.({
+          actions: null,
+          booking: {
+            tasks: [{ title: 'morning walk', dueDate, dueTime: '06:00' }],
+            pending: {
+              taskIndex: 0,
+              field: 'flowchart',
+              question: 'Would you like a flowchart for this task?',
+            },
+          },
+        });
+        return 'Would you like a flowchart for this task?';
+      }
+      if (field === 'flowchart') {
+        expect(input.question).toBe('no');
+        onResult?.({
+          actions: {
+            type: 'book_plans',
+            tasks: [{ title: 'morning walk', dueDate, dueTime: '06:00' }],
+          },
+          booking: null,
+        });
+        return 'Got it — I’m booking 1 task now.';
+      }
+      throw new Error(`Unexpected booking field: ${field}`);
+    });
+
+    const sendVoiceNote = async (text: string) => {
+      const before = mockedStartVoiceRecording.mock.calls.length;
+      mockedTranscribe.mockResolvedValueOnce({ text, model: 'tiny' });
+      fireEvent.click(screen.getByRole('button', { name: /record voice note/i }));
+      await waitFor(() =>
+        expect(mockedStartVoiceRecording).toHaveBeenCalledTimes(before + 1)
+      );
+      const ready = voiceReady;
+      await act(async () => {
+        ready?.({
+          blob: new Blob(['voice'], { type: 'audio/webm' }),
+          name: `voice-${before + 1}.webm`,
+        });
+      });
+    };
+
+    render(<ChatLabPage onCreateTask={onCreateTask} />);
+    await screen.findByText('Start a conversation');
+
+    await sendVoiceNote('book a task for tomorrow');
+    expect(await screen.findByText('What should I call this task?')).toBeInTheDocument();
+    expect(onCreateTask).not.toHaveBeenCalled();
+
+    await sendVoiceNote('morning walk');
+    expect(
+      await screen.findByText('What time should I use for "morning walk"?')
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/flowchart/i)).not.toBeInTheDocument();
+    expect(onCreateTask).not.toHaveBeenCalled();
+
+    await sendVoiceNote('6 am');
+    expect(await screen.findByText(/would you like a flowchart/i)).toBeInTheDocument();
+    expect(onCreateTask).not.toHaveBeenCalled();
+
+    await sendVoiceNote('no');
+    expect(await screen.findByText(/All set — I booked "morning walk"/)).toBeInTheDocument();
+    expect(onCreateTask).toHaveBeenCalledTimes(1);
+    expect(onCreateTask).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'morning walk', dueDate, dueTime: '06:00' })
+    );
+  });
+
+  it('stops speaking when the person starts talking during hands-free voice chat', async () => {
+    let speechCalls = 0;
+    let replyHandlers: { onEnd?: () => void } | undefined;
+    mockedSpeakReply.mockImplementation((_text, handlers) => {
+      speechCalls += 1;
+      if (speechCalls === 1) {
+        // The persona introduction should finish so the first mic can open.
+        handlers?.onEnd?.();
+        return true;
+      }
+      replyHandlers = handlers;
+      return true;
+    });
+    mockedTranscribe.mockResolvedValue({ text: 'hello there', model: 'tiny' });
+    mockedAnswer.mockResolvedValue('Tell me more about that.');
+
+    render(<ChatLabPage />);
+    await screen.findByText('Start a conversation');
+    fireEvent.click(screen.getByRole('button', { name: /start voice chat/i }));
+    await waitFor(() => expect(mockedStartVoiceRecording).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      voiceReady?.({
+        blob: new Blob(['voice'], { type: 'audio/webm' }),
+        name: 'voice-chat-barge-in.webm',
+      });
+    });
+
+    expect(await screen.findByText('hello there')).toBeInTheDocument();
+    await waitFor(() => expect(mockedSpeakReply).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mockedStartVoiceRecording).toHaveBeenCalledTimes(2));
+    expect(mockedStartVoiceRecording.mock.calls[1][0]).toEqual(
+      expect.objectContaining({ continuous: true, ignoreVoiceMs: 500 })
+    );
+    expect(voiceStart).toBeTypeOf('function');
+
+    mockedStopSpeaking.mockClear();
+    await act(async () => {
+      voiceStart?.();
+    });
+    expect(mockedStopSpeaking).toHaveBeenCalledTimes(1);
+
+    const recorderCallsAfterBargeIn = mockedStartVoiceRecording.mock.calls.length;
+    await act(async () => {
+      replyHandlers?.onEnd?.();
+    });
+    expect(mockedStartVoiceRecording).toHaveBeenCalledTimes(recorderCallsAfterBargeIn);
+
+    fireEvent.click(screen.getByRole('button', { name: /stop voice chat/i }));
   });
 
   it('reopens the mic after pure silence without sending it to transcription', async () => {

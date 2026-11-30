@@ -1235,7 +1235,8 @@ class PlanBookingTests(unittest.TestCase):
         self.assertEqual(first.booking["tasks"][0]["title"], "")
         self.assertEqual(first.booking["tasks"][0]["dueDate"], "2026-11-29")
         self.assertEqual(first.booking["pending"]["field"], "title")
-        self.assertIn("what time", first.answer.lower())
+        self.assertEqual(first.answer, "What should I call this task?")
+        self.assertTrue(first.booking["tasks"][0]["_needsTime"])
         self.assertNotIn(".", first.booking["tasks"][0]["title"])
 
         second = plan_booking.plan(
@@ -1261,6 +1262,42 @@ class PlanBookingTests(unittest.TestCase):
         self.assertEqual(task["dueDate"], "2026-11-29")
         self.assertEqual(task["dueTime"], "06:00")
         self.assertNotIn("_needsTime", task)
+
+    def test_date_only_spoken_booking_asks_title_then_time_then_flowchart(self):
+        due_date = (date.today() + timedelta(days=1)).isoformat()
+        first = graph_rag.answer_with_booking("book a task for tomorrow", [], [])
+        self.assertNotIn("actions", first)
+        self.assertEqual(first["answer"], "What should I call this task?")
+        self.assertEqual(first["booking"]["pending"]["field"], "title")
+        self.assertEqual(first["booking"]["tasks"][0]["dueDate"], due_date)
+        self.assertTrue(first["booking"]["tasks"][0]["_needsTime"])
+
+        second = graph_rag.answer_with_booking(
+            "morning walk", [], [], booking=first["booking"]
+        )
+        self.assertNotIn("actions", second)
+        self.assertEqual(second["booking"]["pending"]["field"], "dueTime")
+        self.assertIn('What time should I use for "morning walk"', second["answer"])
+        self.assertNotIn("flowchart", second["answer"].lower())
+
+        third = graph_rag.answer_with_booking(
+            "6 am", [], [], booking=second["booking"]
+        )
+        self.assertEqual(third["booking"]["pending"]["field"], "flowchart")
+        self.assertIn("flowchart", third["answer"].lower())
+
+        fourth = graph_rag.answer_with_booking(
+            "no", [], [], booking=third["booking"]
+        )
+        self.assertNotIn("booking", fourth)
+        self.assertEqual(fourth["actions"]["type"], "book_plans")
+        task = fourth["actions"]["tasks"][0]
+        self.assertEqual(task["title"], "morning walk")
+        self.assertEqual(task["dueDate"], due_date)
+        self.assertEqual(task["dueTime"], "06:00")
+        self.assertNotIn("_needsTime", task)
+        for badge in ("Python", "Local", "Wikipedia", "arXiv", "source:"):
+            self.assertNotIn(badge, fourth["answer"])
 
     def test_spoken_booking_follow_up_does_not_fall_back_to_dataset(self):
         first = graph_rag.answer_with_booking(
