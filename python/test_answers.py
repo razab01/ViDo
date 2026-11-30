@@ -1999,6 +1999,23 @@ class TaskGuidanceTests(unittest.TestCase):
                 self.assertNotIn("Wikipedia", answer)
                 self.assertNotIn("Secrets", answer)
 
+    def test_task_lists_are_numbered_and_never_truncated(self):
+        tasks = [
+            {
+                "id": f"t{index}",
+                "title": f"Task {index}",
+                "dueDate": "2030-12-01",
+                "state": "active",
+            }
+            for index in range(1, 10)
+        ]
+        answer = task_guidance.answer(
+            "list all the tasks I have", tasks, date(2030, 12, 1)
+        )
+        self.assertIn("9 active tasks", answer)
+        for index in range(1, 10):
+            self.assertIn(f"{index}. “Task {index}” — active", answer)
+
     def test_completion_help_uses_task_steps_and_internal_evidence(self):
         tasks = [
             {

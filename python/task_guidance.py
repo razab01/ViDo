@@ -157,6 +157,27 @@ def _task_summary(task: dict) -> str:
     return f"“{title}” ({state}{_date_label(task)})"
 
 
+def _task_line(task: dict, index: int) -> str:
+    """One readable, indexed line in a task list."""
+
+    title = _clean_text(task.get("title"))
+    state = "complete" if task.get("state") == "completed" else "active"
+    details = [f"{state}{_date_label(task)}"]
+    priority = _clean_text(task.get("priority"))
+    category = _clean_text(task.get("category"))
+    if priority:
+        details.append(f"priority {priority}")
+    if category:
+        details.append(f"category {category}")
+    return f"{index}. “{title}” — {'; '.join(details)}."
+
+
+def _numbered_tasks(tasks: Sequence[dict]) -> str:
+    """Number every task; a long list is still clearer than a truncated one."""
+
+    return "\n".join(_task_line(task, index) for index, task in enumerate(tasks, 1))
+
+
 def _due_date(task: dict, reference_date: date) -> Optional[date]:
     value = _clean_text(task.get("dueDate"))
     try:
@@ -207,8 +228,7 @@ def status_answer(
     if re.search(r"\b(?:completed|finished|done)\b", lower):
         if not completed:
             return "No tasks are marked complete yet."
-        titles = ", ".join(_task_summary(task) for task in completed[:6])
-        return f"Completed: {titles}."
+        return f"Completed:\n{_numbered_tasks(completed)}"
 
     if re.search(r"\b(?:overdue|late)\b", lower):
         overdue = [
@@ -217,8 +237,7 @@ def status_answer(
         ]
         if not overdue:
             return "No active tasks are overdue."
-        titles = ", ".join(_task_summary(task) for task in overdue[:6])
-        return f"Overdue: {titles}."
+        return f"Overdue:\n{_numbered_tasks(overdue)}"
 
     if re.search(r"\btoday\b", lower):
         due_today = [
@@ -227,8 +246,7 @@ def status_answer(
         ]
         if not due_today:
             return "No active tasks are due today."
-        titles = ", ".join(_task_summary(task) for task in due_today[:6])
-        return f"Due today: {titles}."
+        return f"Due today:\n{_numbered_tasks(due_today)}"
 
     if re.search(r"\bupcoming\b", lower):
         upcoming = [
@@ -237,19 +255,20 @@ def status_answer(
         ]
         if not upcoming:
             return "No active tasks have a future due date."
-        titles = ", ".join(_task_summary(task) for task in upcoming[:6])
-        return f"Upcoming: {titles}."
+        return f"Upcoming:\n{_numbered_tasks(upcoming)}"
 
     if not visible:
         return "You do not have any tasks to update yet."
 
     if not active:
-        titles = ", ".join(_task_summary(task) for task in completed[:6])
-        return f"All {len(completed)} {'task is' if len(completed) == 1 else 'tasks are'} complete: {titles}."
+        plural = "task is" if len(completed) == 1 else "tasks are"
+        return f"All {len(completed)} {plural} complete:\n{_numbered_tasks(completed)}"
 
-    titles = ", ".join(_task_summary(task) for task in active[:6])
     extra = f" You have {len(completed)} completed." if completed else ""
-    return f"You have {len(active)} active {'task' if len(active) == 1 else 'tasks'}: {titles}.{extra}"
+    return (
+        f"You have {len(active)} active "
+        f"{'task' if len(active) == 1 else 'tasks'}:\n{_numbered_tasks(active)}{extra}"
+    )
 
 
 def _clean_context(value: Any) -> str:

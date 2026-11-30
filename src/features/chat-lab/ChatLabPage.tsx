@@ -32,7 +32,12 @@ import {
   type ConversePolicyResult,
   type PythonAnswerResult,
 } from '../ml-lab/pythonApi';
-import { buildTaskContext, findTaskMutation, wantsTaskGuidance } from './taskGuidance';
+import {
+  buildTaskContext,
+  findTaskMutation,
+  resolveTaskReferenceQuestion,
+  wantsTaskGuidance,
+} from './taskGuidance';
 import {
   getActiveResult,
   readSnapshot,
@@ -295,10 +300,7 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
     }
 
     const history = turnsFrom(messages);
-    const resolved = resolveQuestion(question, history);
-    const activeDocument = attachedDocument ?? currentThread.document;
-    const hasDocument = Boolean(activeDocument);
-    const graphBookingActive = Boolean(currentThread.booking);
+    const pronounResolved = resolveQuestion(question, history);
     // The workspace owns the live task records. Send a compact snapshot so a
     // "what's the update" or "how do I finish it" question can be grounded in
     // the user's own tasks instead of a generic encyclopedia answer.
@@ -307,6 +309,16 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
       currentThread.lastTask && !tasks?.some((task) => task.id === currentThread.lastTask?.id)
         ? [...(tasks ?? []), currentThread.lastTask]
         : tasks ?? [];
+    // "2nd one" and "last one" refer to the latest numbered task list, so the
+    // resolved title has to be in the question before any routing decision.
+    const resolved = resolveTaskReferenceQuestion(
+      pronounResolved,
+      history,
+      mutationTasks
+    );
+    const activeDocument = attachedDocument ?? currentThread.document;
+    const hasDocument = Boolean(activeDocument);
+    const graphBookingActive = Boolean(currentThread.booking);
     const taskMutation = findTaskMutation(resolved, mutationTasks, history);
     const taskQuestion = !taskMutation && wantsTaskGuidance(resolved, taskContext);
     const pythonAvailable = await isPythonAvailable();

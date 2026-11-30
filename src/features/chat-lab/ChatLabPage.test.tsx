@@ -227,6 +227,58 @@ describe('ChatLabPage', () => {
     expect(mockedClassify).not.toHaveBeenCalled();
   });
 
+  it('resolves an indexed follow-up from the last numbered task list', async () => {
+    const tasks: SampleTask[] = [
+      {
+        id: 't1',
+        title: 'Draft spec',
+        dueDate: '2030-12-01',
+        state: 'active',
+        category: 'work',
+        createdAt: '2030-11-01',
+      },
+      {
+        id: 't2',
+        title: 'Call plumber',
+        dueDate: '2030-12-03',
+        state: 'active',
+        category: 'home',
+        createdAt: '2030-11-01',
+      },
+      {
+        id: 't3',
+        title: 'Review budget',
+        dueDate: '2030-12-05',
+        state: 'active',
+        category: 'work',
+        createdAt: '2030-11-01',
+      },
+    ];
+    const listReply = [
+      'You have 3 active tasks:',
+      '1. “Draft spec” — active; due 2030-12-01; category work.',
+      '2. “Call plumber” — active; due 2030-12-03; category home.',
+      '3. “Review budget” — active; category work.',
+    ].join('\n');
+    const statusReply = '“Call plumber” is active. Due 2030-12-03.';
+    mockedAnswer.mockResolvedValueOnce(listReply).mockResolvedValueOnce(statusReply);
+
+    render(<ChatLabPage tasks={tasks} />);
+    await screen.findByText('Start a conversation');
+
+    sendMessage('ok tell me all task I have');
+    await screen.findByText('2. “Call plumber” — active; due 2030-12-03; category home.');
+
+    sendMessage('tell me about 2nd one');
+    await waitFor(() => {
+      expect(screen.getByText(statusReply)).toBeInTheDocument();
+    });
+    expect(mockedAnswer).toHaveBeenCalledTimes(2);
+    expect(mockedAnswer.mock.calls[1][0].question).toContain('Call plumber');
+    expect(mockedClassify).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Wikipedia|arXiv|Source:|Engine:/i)).not.toBeInTheDocument();
+  });
+
   it('does not drop a message sent immediately after render', async () => {
     render(<ChatLabPage />);
     sendMessage('who is president of spain');

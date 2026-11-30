@@ -5,6 +5,7 @@ import {
   buildTaskContext,
   findTaskMutation,
   localTaskGuidanceAnswer,
+  resolveTaskReferenceQuestion,
   selectTaskForQuestion,
   serializeTask,
   wantsTaskGuidance,
@@ -113,5 +114,67 @@ describe('taskGuidance', () => {
     const mutation = findTaskMutation('change priority of Draft spec to low', [task], []);
     expect(mutation?.patch).toEqual({ priority: 'low' });
     expect(findTaskMutation('book a task for Draft spec tomorrow', [task], [])).toBeNull();
+  });
+
+  it('renders every task as a numbered line without truncating the list', () => {
+    const many: PythonTaskInput[] = Array.from({ length: 9 }, (_, index) =>
+      serializeTask({
+        ...task,
+        id: `t${index + 1}`,
+        title: `Task ${index + 1}`,
+      })
+    );
+    const answer = localTaskGuidanceAnswer('list all the tasks I have', many);
+    expect(answer).toContain('9 active tasks');
+    for (let index = 1; index <= 9; index += 1) {
+      expect(answer).toContain(`${index}. “Task ${index}” — active`);
+    }
+  });
+
+  it('resolves indexed follow-ups from the last numbered task list', () => {
+    const second: SampleTask = {
+      id: 't2',
+      title: 'Call plumber',
+      dueDate: '2030-12-03',
+      state: 'active',
+      category: 'home',
+      createdAt: '2030-11-01',
+    };
+    const third: SampleTask = {
+      id: 't3',
+      title: 'Review budget',
+      dueDate: '2030-12-05',
+      state: 'active',
+      category: 'work',
+      createdAt: '2030-11-01',
+    };
+    const listAnswer = [
+      'You have 3 active tasks:',
+      '1. “Draft spec” — active; due 2030-12-01; priority high; category work.',
+      '2. “Call plumber” — active; due 2030-12-03; category home.',
+      '3. “Review budget” — active; category work.',
+    ].join('\n');
+    const history = [{ question: 'ok tell me all task I have', answer: listAnswer }];
+    const tasks = [task, second, third];
+
+    expect(
+      resolveTaskReferenceQuestion('tell me about 2nd one', history, tasks)
+    ).toBe('tell me about “Call plumber”');
+    expect(resolveTaskReferenceQuestion('#3 please', history, tasks)).toContain('Review budget');
+    expect(resolveTaskReferenceQuestion('mark last one complete', history, tasks)).toContain(
+      'Review budget'
+    );
+    expect(
+      resolveTaskReferenceQuestion('tell me about Draft spec', history, tasks)
+    ).toBe('tell me about Draft spec');
+  });
+
+  it('resolves an unambiguous pronoun from the last task discussed', () => {
+    const history = [
+      { question: 'Tell me about Draft spec', answer: '“Draft spec” is active.' },
+    ];
+    expect(resolveTaskReferenceQuestion('how do I finish it?', history, [task])).toContain(
+      'Draft spec'
+    );
   });
 });

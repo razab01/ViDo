@@ -121,10 +121,16 @@ const dueLabel = (task: PythonTaskInput): string => {
   return ` due ${task.dueDate}${task.dueTime ? ` at ${task.dueTime}` : ''}`;
 };
 
-const summary = (task: PythonTaskInput): string => {
+const taskLine = (task: PythonTaskInput, index: number): string => {
   const state = task.state === 'completed' ? 'complete' : 'active';
-  return `“${clean(task.title)}” (${state}${dueLabel(task)})`;
+  const details = [`${state}${dueLabel(task)}`];
+  if (task.priority) details.push(`priority ${clean(task.priority)}`);
+  if (task.category) details.push(`category ${clean(task.category)}`);
+  return `${index}. “${clean(task.title)}” — ${details.join('; ')}.`;
 };
+
+const numberedTasks = (items: PythonTaskInput[]): string =>
+  items.map((task, index) => taskLine(task, index + 1)).join('\n');
 
 const statusAnswer = (question: string, tasks: PythonTaskInput[]): string => {
   const lower = String(question ?? '').toLowerCase();
@@ -150,14 +156,33 @@ const statusAnswer = (question: string, tasks: PythonTaskInput[]): string => {
   }
   if (/\b(?:completed|finished|done)\b/.test(lower)) {
     if (!completed.length) return 'No tasks are marked complete yet.';
-    return `Completed: ${completed.slice(0, 6).map(summary).join(', ')}.`;
+    return `Completed:\n${numberedTasks(completed)}`;
+  }
+  if (/\b(?:overdue|late)\b/.test(lower)) {
+    const today = getTodayDateString();
+    const overdue = active.filter((task) => task.dueDate && task.dueDate < today);
+    if (!overdue.length) return 'No active tasks are overdue.';
+    return `Overdue:\n${numberedTasks(overdue)}`;
+  }
+  if (/\btoday\b/.test(lower)) {
+    const today = getTodayDateString();
+    const dueToday = active.filter((task) => task.dueDate === today);
+    if (!dueToday.length) return 'No active tasks are due today.';
+    return `Due today:\n${numberedTasks(dueToday)}`;
+  }
+  if (/\bupcoming\b/.test(lower)) {
+    const today = getTodayDateString();
+    const upcoming = active.filter((task) => task.dueDate && task.dueDate >= today);
+    if (!upcoming.length) return 'No active tasks have a future due date.';
+    return `Upcoming:\n${numberedTasks(upcoming)}`;
   }
   if (!visible.length) return 'You do not have any tasks to update yet.';
   if (!active.length) {
-    return `All ${completed.length} ${completed.length === 1 ? 'task is' : 'tasks are'} complete: ${completed.slice(0, 6).map(summary).join(', ')}.`;
+    const plural = completed.length === 1 ? 'task is' : 'tasks are';
+    return `All ${completed.length} ${plural} complete:\n${numberedTasks(completed)}`;
   }
   const extra = completed.length ? ` You have ${completed.length} completed.` : '';
-  return `You have ${active.length} active ${active.length === 1 ? 'task' : 'tasks'}: ${active.slice(0, 6).map(summary).join(', ')}.${extra}`;
+  return `You have ${active.length} active ${active.length === 1 ? 'task' : 'tasks'}:\n${numberedTasks(active)}${extra}`;
 };
 
 const stepsFromTask = (task: PythonTaskInput): string[] => {
@@ -387,4 +412,159 @@ export const findTaskMutation = (
   if (!date) return { task, reply: `What date should I set for “${title}”?` };
   const label = field === 'startDate' ? 'start date' : 'due date';
   return { task, reply: `Updated “${title}” ${label} to ${date}.`, patch: { [field]: date } };
+};
+
+type TaskTitleLike = { title?: string | null };
+
+interface NumberedTaskEntry {
+  index: number;
+  title: string;
+}
+
+interface OrdinalReference {
+  start: number;
+  length: number;
+  value: number;
+}
+
+const ORDINAL_VALUES: Record<string, number> = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8,
+  nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14,
+  fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19,
+  twenty: 20,
+  first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7,
+  eighth: 8, ninth: 9, tenth: 10, eleventh: 11, twelfth: 12,
+  last: -1, latest: -1,
+};
+
+const ORDINAL_WORDS =
+  'first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|last|latest';
+const CARDINAL_WORDS =
+  'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty';
+
+const ORDINAL_PATTERNS: RegExp[] = [
+  /#\s*(\d{1,3})\b/i,
+  /\b(?:task|item|entry)\s*(?:number\s*)?#?(\d{1,3})\b/i,
+  new RegExp(`\\bnumber\\s+(\\d{1,3}|${CARDINAL_WORDS}|${ORDINAL_WORDS})\\b`, 'i'),
+  /\b(\d{1,3})(?:st|nd|rd|th)(?:\s+(?:one|task|item|entry))\b/i,
+  /\b(\d{1,3})(?:st|nd|rd|th)\b(?=[?.!,]|$)/i,
+  new RegExp(`\\b(${ORDINAL_WORDS})(?:\\s+(?:one|task|item|entry))\\b`, 'i'),
+  new RegExp(`\\b(${ORDINAL_WORDS})\\b(?=[?.!,]|$)`, 'i'),
+];
+
+const knownTaskTitles = (tasks: TaskTitleLike[]): string[] =>
+  Array.from(
+    new Set(
+      tasks
+        .map((task) => clean(task.title).toLowerCase())
+        .filter((title) => title.length > 0)
+    )
+  );
+
+const isKnownTaskTitle = (title: string, titles: string[]): boolean =>
+  titles.length === 0 || titles.includes(clean(title).toLowerCase());
+
+const parseNumberedTaskEntries = (
+  answer: string,
+  titles: string[]
+): NumberedTaskEntry[] => {
+  const entries: NumberedTaskEntry[] = [];
+  const text = String(answer ?? '').replace(/\r\n/g, '\n');
+  for (const rawLine of text.split('\n')) {
+    const match = rawLine.match(/^\s*(\d{1,3})[.)]\s+(.*)$/);
+    if (!match) continue;
+    const quoted = match[2].match(/[“"]([^”"]+)[”"]/);
+    const title = quoted
+      ? clean(quoted[1])
+      : clean(match[2].split(/\s+[—–-]\s+/)[0]).replace(/[.;:]+$/, '');
+    if (title && isKnownTaskTitle(title, titles)) {
+      entries.push({ index: Number(match[1]), title });
+    }
+  }
+  return entries;
+};
+
+const findLatestNumberedTaskEntries = (
+  history: ChatHistoryTurnLike[],
+  titles: string[]
+): NumberedTaskEntry[] => {
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const entries = parseNumberedTaskEntries(history[index]?.answer ?? '', titles);
+    if (entries.length) return entries;
+  }
+  return [];
+};
+
+const findLatestSingleTaskTitle = (
+  history: ChatHistoryTurnLike[],
+  titles: string[]
+): string | null => {
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const answer = String(history[index]?.answer ?? '');
+    const quoted = Array.from(answer.matchAll(/[“"]([^”"]+)[”"]/g))
+      .map((match) => clean(match[1]))
+      .filter((title) => isKnownTaskTitle(title, titles));
+    if (quoted.length === 1) return quoted[0];
+  }
+  return null;
+};
+
+const findOrdinalReference = (text: string): OrdinalReference | null => {
+  let best: OrdinalReference | null = null;
+  for (const pattern of ORDINAL_PATTERNS) {
+    const match = pattern.exec(text);
+    if (!match) continue;
+    const raw = match[1].toLowerCase();
+    const value = /^\d+$/.test(raw) ? Number(raw) : ORDINAL_VALUES[raw] ?? null;
+    if (value === null || value === 0) continue;
+    if (!best || match.index < best.start) {
+      best = { start: match.index, length: match[0].length, value };
+    }
+  }
+  return best;
+};
+
+/**
+ * Turn "tell me about 2nd one" into a task-grounded question by resolving the
+ * index against the most recent numbered task list in the chat history.
+ * Explicit task names and booking requests are left untouched.
+ */
+export const resolveTaskReferenceQuestion = (
+  question: string,
+  history: ChatHistoryTurnLike[] = [],
+  tasks: TaskTitleLike[] = []
+): string => {
+  const original = String(question ?? '').trim();
+  const text = clean(original);
+  if (!text || BOOKING_START.test(text)) return original;
+
+  const titles = knownTaskTitles(tasks);
+  const lower = text.toLowerCase();
+  if (titles.some((title) => lower.includes(title))) return original;
+
+  const entries = findLatestNumberedTaskEntries(history, titles);
+  const ordinal = findOrdinalReference(text);
+  if (ordinal && entries.length) {
+    const entry =
+      ordinal.value === -1 ? entries[entries.length - 1] : entries[ordinal.value - 1];
+    if (entry) {
+      return `${text.slice(0, ordinal.start)}“${entry.title}”${text.slice(
+        ordinal.start + ordinal.length
+      )}`.trim();
+    }
+  }
+
+  const pronoun = /\b(?:it|this|that)\b/i.exec(text);
+  if (pronoun) {
+    const single =
+      findLatestSingleTaskTitle(history, titles) ??
+      (entries.length === 1 ? entries[0].title : null);
+    if (single) {
+      return `${text.slice(0, pronoun.index)}“${single}”${text.slice(
+        pronoun.index + pronoun[0].length
+      )}`.trim();
+    }
+  }
+
+  return original;
 };
