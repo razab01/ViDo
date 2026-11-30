@@ -1579,6 +1579,12 @@ class SubjectRagTests(unittest.TestCase):
                 self.assertIsNotNone(result)
                 self.assertEqual((result.subject, result.topic), expected)
 
+    def test_financial_management_does_not_route_to_memory_management(self):
+        answer = graph_rag.answer("what is financial management", [], [])
+        self.assertIn("Financial management", answer)
+        self.assertIn("budgeting", answer.lower())
+        self.assertNotIn("Memory management", answer)
+
     def test_disambiguates_qualified_topics(self):
         self.assertEqual(subject_rag.classify("What is hormone?").topic, "Hormone")
         self.assertEqual(subject_rag.classify("What is depression?").subject, "Psychology")
@@ -1885,6 +1891,19 @@ class WikipediaEvidenceTests(unittest.TestCase):
         self.assertIn("Regional Transport Office", result.extract)
         self.assertNotIn("Illinois", result.extract)
 
+    def test_conversational_location_wording_and_typos_are_understood(self):
+        cases = {
+            "suppose if i am germany then": "Germany",
+            "suppose if i am in germany then": "Germany",
+            "what if i am in India": "India",
+            "I am from India so how do it": "India",
+        }
+        for question, expected in cases.items():
+            with self.subTest(question=question):
+                self.assertEqual(wikipedia.detect_location(question), expected)
+        self.assertEqual(wikipedia.resolve_location("suppose if i am germant then"), "Germany")
+        self.assertIsNone(wikipedia.resolve_location("tell me how to do it"))
+
 
 class EvaluationHarnessTests(unittest.TestCase):
     def test_default_sweep_passes_all_offline_cases(self):
@@ -2178,6 +2197,54 @@ class TaskGuidanceTests(unittest.TestCase):
         self.assertIn("For India", answer)
         self.assertIn("Regional Transport Office", answer)
         self.assertEqual(lookup.call_args.kwargs["location"], "India")
+
+    def test_remembered_location_repairs_typoed_germany(self):
+        task = {
+            "id": "t2",
+            "title": "Submit Vehicle Registration Renewal",
+            "description": "Complete online renewal form and verify proof of emissions inspection.",
+            "state": "active",
+        }
+        evidence = wikipedia.Evidence(
+            "Submit Vehicle Registration Renewal",
+            "Vehicle registration in Germany",
+            "In Germany, vehicle registration is handled through the local registration authority.",
+            ("germany", "registration", "vehicle"),
+            True,
+        )
+        with patch.object(
+            task_guidance.wikipedia, "evidence", return_value=evidence
+        ) as lookup:
+            answer = task_guidance.answer(
+                "tell me how to do it",
+                [task],
+                date(2030, 12, 1),
+                location="suppose if i am germant then",
+            )
+
+        self.assertIsNotNone(answer)
+        self.assertIn("For Germany", answer)
+        self.assertIn("registration authority", answer)
+        self.assertEqual(lookup.call_args.kwargs["location"], "Germany")
+
+    def test_standalone_location_statement_is_not_a_topic_question(self):
+        for question in (
+            "suppose if i am germany then",
+            "suppose if i am germant then",
+            "what if i am in India",
+            "I am from India",
+        ):
+            with self.subTest(question=question):
+                answer = graph_rag.answer(question, [], [])
+                self.assertIsNotNone(answer)
+                self.assertIn("I’ll use", answer)
+                self.assertIn("task", answer.lower())
+                self.assertNotIn("cogito", answer.lower())
+                self.assertNotIn("Descartes", answer)
+
+        self.assertIsNone(
+            task_guidance.location_statement_answer("I am from India so how do it")
+        )
 
     def test_completion_help_still_works_when_lookups_fail(self):
         with patch.object(

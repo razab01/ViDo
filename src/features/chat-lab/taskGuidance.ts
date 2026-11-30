@@ -228,58 +228,26 @@ export interface ChatHistoryTurnLike {
   answer: string;
 }
 
-/** Places Converse can use when interpreting local rules and procedures. */
-const LOCATION_ALIASES: Record<string, string[]> = {
-  India: ['india', 'indian'],
-  'United States': ['united states', 'u.s.a.', 'usa', 'u.s.', 'us', 'america', 'american'],
-  'United Kingdom': ['united kingdom', 'u.k.', 'uk', 'britain', 'british', 'england'],
-  Canada: ['canada', 'canadian'],
-  Australia: ['australia', 'australian'],
-  Germany: ['germany', 'german'],
-  France: ['france', 'french'],
-  Spain: ['spain', 'spanish'],
-  Japan: ['japan', 'japanese'],
-  China: ['china', 'chinese'],
-  Brazil: ['brazil', 'brazilian'],
-  Pakistan: ['pakistan', 'pakistani'],
-  Bangladesh: ['bangladesh', 'bangladeshi'],
-  Nepal: ['nepal', 'nepali'],
-  'Sri Lanka': ['sri lanka', 'sri lankan'],
-  Singapore: ['singapore', 'singaporean'],
-  'South Africa': ['south africa', 'south african'],
-  Nigeria: ['nigeria', 'nigerian'],
-};
+// The Python side owns the place list and typo handling. The client only has
+// to notice that a turn might state a location, then pass the sentence through
+// so "germant" and "suppose if i am germany then" can be resolved there.
+const LOCATION_CUE =
+  /(?:suppose\s+(?:if\s+)?i\s+am(?:\s+in)?|what\s+if\s+i\s+am(?:\s+in)?|if\s+i\s+am(?:\s+in)?|i\s+am(?:\s+in)?|i'm(?:\s+in)?|from|in|based\s+in|living\s+in|located\s+in|here\s+in)\s+(?:the\s+)?[a-z][\w.'-]*/i;
 
-const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-const detectUserLocation = (text: string): string | null => {
-  const lower = clean(text).toLowerCase();
-  for (const [location, aliases] of Object.entries(LOCATION_ALIASES)) {
-    for (const alias of [...aliases].sort((a, b) => b.length - a.length)) {
-      const place = `(?<!\\w)${escapeRegExp(alias)}(?!\\w)`;
-      const stated =
-        new RegExp(`(?:from|in|based\\s+in|living\\s+in|located\\s+in|here\\s+in)\\s+(?:the\\s+)?${place}`, 'i').test(
-          lower
-        ) || new RegExp(`^\\s*(?:for\\s+)?${place}`, 'i').test(lower);
-      if (stated) return location;
-    }
-  }
-  return null;
-};
+const mentionsLocation = (text: string): boolean => LOCATION_CUE.test(clean(text));
 
 /**
- * Use the location in this turn, or the latest one stated earlier in the
- * thread. This lets "tell me how to do it" still follow "I am from India".
+ * Keep the latest sentence that may state a location. Python canonicalises it,
+ * so a later "tell me how to do it" still follows "I am from India" or a typo.
  */
 export const rememberUserLocation = (
   question: string,
   history: ChatHistoryTurnLike[]
 ): string | null => {
-  const current = detectUserLocation(question);
-  if (current) return current;
+  if (mentionsLocation(question)) return question;
   for (let index = history.length - 1; index >= 0; index -= 1) {
-    const location = detectUserLocation(history[index]?.question ?? '');
-    if (location) return location;
+    const text = history[index]?.question ?? '';
+    if (mentionsLocation(text)) return text;
   }
   return null;
 };

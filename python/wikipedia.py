@@ -8,6 +8,7 @@ so general-knowledge questions no longer fall through to "not enough data".
 
 from __future__ import annotations
 
+import difflib
 import json
 import math
 import re
@@ -128,21 +129,118 @@ def _alias_pattern(alias: str) -> str:
     return rf"(?<!\w){re.escape(alias)}(?!\w)"
 
 
+# People do not always say "from" or "in" in a complete sentence. These cues
+# cover "suppose if i am germany then" as well as the ordinary wording.
+_LOCATION_CUES = tuple(
+    sorted(
+        (
+            r"suppose\s+(?:if\s+)?i\s+am(?:\s+in)?",
+            r"what\s+if\s+i\s+am(?:\s+in)?",
+            r"if\s+i\s+am(?:\s+in)?",
+            r"i\s+am(?:\s+in)?",
+            r"i'm(?:\s+in)?",
+            r"based\s+in",
+            r"living\s+in",
+            r"located\s+in",
+            r"here\s+in",
+            r"from",
+            r"in",
+        ),
+        key=len,
+        reverse=True,
+    )
+)
+_LOCATION_CUE_PATTERN: Optional[str] = None
+_LOCATION_WORD_INDEX: Optional[Dict[str, str]] = None
+
+
+def _location_cue_pattern() -> str:
+    """One pattern shared by exact aliases and conservative typo repair."""
+
+    global _LOCATION_CUE_PATTERN
+    if _LOCATION_CUE_PATTERN is None:
+        _LOCATION_CUE_PATTERN = (
+            "(?:" + "|".join(f"(?:{cue})" for cue in _LOCATION_CUES) + ")"
+        )
+    return _LOCATION_CUE_PATTERN
+
+
+def _location_word_index() -> Dict[str, str]:
+    """Single words mapped back to a known place, for conservative typo repair."""
+
+    global _LOCATION_WORD_INDEX
+    if _LOCATION_WORD_INDEX is None:
+        index: Dict[str, str] = {}
+        for location, aliases in LOCATION_ALIASES.items():
+            for alias in aliases:
+                for word in re.findall(r"[a-z]+", alias):
+                    if len(word) >= 4:
+                        index.setdefault(word, location)
+        _LOCATION_WORD_INDEX = index
+    return _LOCATION_WORD_INDEX
+
+
+def _fuzzy_location(token: str) -> Optional[str]:
+    """Repair a close typo such as 'germant' without guessing short words."""
+
+    value = str(token or "").strip(" .,!?'\"-").lower()
+    if len(value) < 4:
+        return None
+    index = _location_word_index()
+    if value in index:
+        return index[value]
+    match = difflib.get_close_matches(value, list(index), n=1, cutoff=0.82)
+    return index[match[0]] if match else None
+
+
+def _cue_place_tokens(text: str) -> List[str]:
+    cues = _location_cue_pattern()
+    return [
+        match.group("place").strip(" .,!?'\"-")
+        for match in re.finditer(
+            rf"{cues}\s+(?:the\s+)?(?P<place>[A-Za-z][\w.'-]*)", text
+        )
+    ]
+
+
 def detect_location(question: str) -> Optional[str]:
-    """Return a explicitly stated location, never a guess from the task topic."""
+    """Return an explicitly stated location, never a guess from the task topic."""
 
     text = str(question or "").lower()
+    cues = _location_cue_pattern()
     for location, aliases in LOCATION_ALIASES.items():
         for alias in sorted(aliases, key=len, reverse=True):
-            pattern = (
-                rf"(?:from|in|based\s+in|living\s+in|located\s+in|here\s+in)"
-                rf"\s+(?:the\s+)?{_alias_pattern(alias)}"
-            )
-            if re.search(pattern, text):
+            if re.search(rf"{cues}\s+(?:the\s+)?{_alias_pattern(alias)}", text):
                 return location
             # A location stated on its own at the start is still explicit.
             if re.search(rf"^\s*(?:for\s+)?{_alias_pattern(alias)}", text):
                 return location
+    for token in _cue_place_tokens(text):
+        location = _fuzzy_location(token)
+        if location:
+            return location
+    return None
+
+
+def resolve_location(value: Optional[str]) -> Optional[str]:
+    """Canonicalise a location remembered from earlier chat, typos included."""
+
+    text = str(value or "").strip()
+    if not text:
+        return None
+    location = detect_location(text)
+    if location:
+        return location
+    lowered = text.lower()
+    if lowered in LOCATION_ALIASES:
+        return lowered
+    for canonical, aliases in LOCATION_ALIASES.items():
+        if any(re.search(_alias_pattern(alias), lowered) for alias in aliases):
+            return canonical
+    for token in re.findall(r"[A-Za-z][\w.'-]*", text):
+        found = _fuzzy_location(token)
+        if found:
+            return found
     return None
 
 
@@ -488,6 +586,7 @@ __all__ = [
     "detect_location",
     "evidence",
     "location_matches",
+    "resolve_location",
     "strip_leading_fillers",
     "topic_phrase",
 ]

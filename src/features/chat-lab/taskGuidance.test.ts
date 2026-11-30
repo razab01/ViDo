@@ -203,8 +203,9 @@ describe('taskGuidance', () => {
         answer: 'Tell me which task you mean.',
       },
     ];
-    expect(rememberUserLocation('I am from India so how do it', [])).toBe('India');
-    expect(rememberUserLocation('tell me how to do it', history)).toBe('India');
+    expect(rememberUserLocation('I am from India so how do it', [])).toContain('India');
+    expect(rememberUserLocation('suppose if i am germant then', [])).toContain('germant');
+    expect(rememberUserLocation('tell me how to do it', history)).toContain('India');
     expect(rememberUserLocation('tell me how to do it', [])).toBeNull();
   });
 });

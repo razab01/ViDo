@@ -46,6 +46,15 @@ _SOURCE_NAME = re.compile(r"\b(?:Wikipedia|arXiv)\b", re.I)
 _URL = re.compile(r"https?://\S+")
 _WHITESPACE = re.compile(r"\s+")
 
+# A person can state a place as a whole conversational turn, with filler words
+# but no task question. Recognise it so "suppose if i am germant then" is read as
+# a location update instead of a philosophy question about "I am".
+_LOCATION_ONLY = re.compile(
+    r"^(?:(?:suppose|what\s+if|if)\s+)?(?:if\s+)?(?:i\s+am|i'm)"
+    r"(?:\s+in|\s+from)?\s+(?:the\s+)?[A-Za-z][\w.'-]*(?:\s+then)?[.!?]*$",
+    re.I,
+)
+
 _STOP_WORDS = {
     "about", "active", "all", "an", "and", "any", "are", "book", "can",
     "checklist", "complete", "completed", "deadline", "deadlines", "do",
@@ -68,6 +77,21 @@ def _tokens(text: Any) -> set[str]:
         for token in re.findall(r"[a-z0-9]+", str(text or "").lower())
         if len(token) > 2 and token not in _STOP_WORDS
     }
+
+
+def location_statement_answer(question: str) -> Optional[str]:
+    """Acknowledge a standalone location statement without guessing a topic."""
+
+    text = _clean_text(question)
+    if not _LOCATION_ONLY.fullmatch(text):
+        return None
+    location = wikipedia.detect_location(text) or wikipedia.resolve_location(text)
+    if not location:
+        return None
+    return (
+        f"Got it — I’ll use {location} when I check the rules that apply there. "
+        "Tell me which task you want help with."
+    )
 
 
 def wants_guidance(question: str, tasks: Sequence[dict]) -> bool:
@@ -392,7 +416,7 @@ def completion_answer(question: str, task: dict, location: Optional[str] = None)
     steps = _steps_from_task(task)
     checklist = " ".join(f"{index}) {step}." for index, step in enumerate(steps, 1))
     notes = [note for note in list(task.get("checkpointNotes") or []) if note]
-    resolved_location = wikipedia.detect_location(question) or _clean_text(location) or None
+    resolved_location = wikipedia.detect_location(question) or wikipedia.resolve_location(location)
 
     # Completion help is dynamic by design. The workspace supplies the task and
     # its checklist, but the rule/procedure wording always comes from a current
@@ -424,9 +448,7 @@ def completion_answer(question: str, task: dict, location: Optional[str] = None)
                 evidence_text = candidate
 
     if evidence_text:
-        lead = (
-            f"For {resolved_location}, " if resolved_location else "Here is what applies to "
-        )
+        lead = f"For {resolved_location}, " if resolved_location else ""
         parts = [f"{lead}“{title}” is handled as follows: {evidence_text}"]
         if checklist:
             parts.append(f"Your task checklist: {checklist}")
@@ -465,6 +487,7 @@ def answer(
 __all__ = [
     "answer",
     "completion_answer",
+    "location_statement_answer",
     "normalise_tasks",
     "select_task",
     "status_answer",

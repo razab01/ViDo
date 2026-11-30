@@ -491,6 +491,12 @@ def answer(
     if greeting:
         return greeting
 
+    # "suppose if i am germant then" is a location update, not a request for a
+    # generic encyclopedia article about the words "I am".
+    location_statement = task_guidance.location_statement_answer(raw_question)
+    if location_statement:
+        return location_statement
+
     # "ok so what is X" is the same question as "what is X". Strip the lead-in
     # once here so routing, Wikipedia lookup and graph retrieval all agree.
     question = correct_typos(strip_leading_fillers(raw_question))
