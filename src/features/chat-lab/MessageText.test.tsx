@@ -20,4 +20,13 @@ describe('MessageText', () => {
     expect(screen.getByText('what you give up')).toBeInTheDocument();
     expect(container.querySelectorAll('.vdb-message-list-item')).toHaveLength(2);
   });
+
+  it('renders cited source URLs as safe links', () => {
+    render(<MessageText text="Sources:\n- CISA: Data Backup Options — https://www.cisa.gov/example.pdf" />);
+    expect(screen.getByRole('link', { name: 'https://www.cisa.gov/example.pdf' })).toHaveAttribute(
+      'href',
+      'https://www.cisa.gov/example.pdf'
+    );
+    expect(screen.getByRole('link')).toHaveAttribute('rel', 'noreferrer');
+  });
 });

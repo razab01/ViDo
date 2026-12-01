@@ -9,6 +9,7 @@
 import type { SampleTask, TaskCategory, TaskPriority } from '../../data/sampleTasks';
 import type { PythonTaskInput } from '../ml-lab/pythonApi';
 import { getTodayDateString } from '../../utils/dateUtils';
+import { bestProceduralGuide, formatProceduralGuide } from './proceduralAnswers';
 
 const BOOKING_START = /^\s*(?:(?:please\s+)?(?:book|schedule|create|add|set\s*up|remind\s+me)\b)/i;
 const TASK_NOUN = /\b(?:task|tasks|to-?do|todos?|checklist|errand|errands|deadline|deadlines)\b/i;
@@ -217,10 +218,7 @@ const stepsFromTask = (task: PythonTaskInput): string[] => {
   (task.steps ?? []).forEach(add);
   if (task.description) String(task.description).split(/(?<=[.!?;])\s+/).forEach(add);
   if (!steps.length) {
-    const title = clean(task.title) || 'this task';
-    add(`Clarify what ${title} needs`);
-    add(`Work through the main items for ${title}`);
-    add(`Check the result against the deadline and mark ${title} complete`);
+    return [];
   }
   return steps.slice(0, 5);
 };
@@ -234,10 +232,22 @@ export const localTaskGuidanceAnswer = (
   const selected = selectTaskForQuestion(question, tasks);
   if (HELP_INTENT.test(String(question ?? ''))) {
     if (!selected) return 'Tell me which task you want to complete, and I’ll lay out the steps.';
-    if (selected.state === 'completed') return `“${clean(selected.title)}” is already marked complete.`;
+    const title = clean(selected.title);
+    const guide = bestProceduralGuide(title, 16);
+    if (guide) {
+      const answer = formatProceduralGuide(guide, title);
+      return selected.state === 'completed'
+        ? `“${title}” is already marked complete. For reference:\n${answer}`
+        : answer;
+    }
     const steps = stepsFromTask(selected);
+    if (!steps.length) {
+      const stateNote = selected.state === 'completed' ? ' It is already marked complete.' : '';
+      return `I don’t have a specific guide for “${title}” yet.${stateNote} Add a description or checklist to the task and I can use those details, or tell me what the task involves.`;
+    }
     const notes = (selected.checkpointNotes ?? []).filter(Boolean);
-    const parts = [`To finish “${clean(selected.title)}”:`, ...steps.map((step, index) => `${index + 1}) ${step}.`)];
+    const parts = [`To finish “${title}”:`, ...steps.map((step, index) => `${index + 1}) ${step}.`)];
+    if (selected.state === 'completed') parts.unshift(`“${title}” is already marked complete. For reference:`);
     if (notes.length) parts.push(`You have already noted: ${notes[notes.length - 1]}.`);
     return parts.join(' ');
   }

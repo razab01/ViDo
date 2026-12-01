@@ -74,6 +74,36 @@ describe('taskGuidance', () => {
     expect(answer).not.toMatch(/Wikipedia|arXiv|Source:|Engine:|Local:|Python:/i);
   });
 
+  it('gives a sourced guide for a task title and still helps with completed tasks', () => {
+    const backup = serializeTask({
+      ...task,
+      title: 'Software & Data Backup',
+      description: undefined,
+      state: 'completed',
+      checkpoints: [],
+      flowchart: { nodes: [], edges: [] },
+    });
+    const answer = localTaskGuidanceAnswer('tell me how to do it', [backup]);
+    expect(answer).toContain('already marked complete');
+    expect(answer).toContain('two backup copies');
+    expect(answer).toContain('CISA: Data Backup Options');
+    expect(answer).toContain('https://www.cisa.gov/sites/default/files/publications/data_backup_options.pdf');
+  });
+
+  it('asks for useful details instead of inventing generic steps for an unknown task', () => {
+    const unknown = serializeTask({
+      ...task,
+      title: 'Prepare a specialized equipment report',
+      description: undefined,
+      checkpoints: [],
+      flowchart: { nodes: [], edges: [] },
+    });
+    const answer = localTaskGuidanceAnswer('how do I do it', [unknown]);
+    expect(answer).toContain('I don’t have a specific guide');
+    expect(answer).toContain('what the task involves');
+    expect(answer).not.toContain('Clarify what');
+  });
+
   it('recognises conversational all-task wording without encyclopedia routing', () => {
     expect(wantsTaskGuidance('ok tell me all task I have', context)).toBe(true);
     const answer = localTaskGuidanceAnswer('ok tell me all task I have', context);

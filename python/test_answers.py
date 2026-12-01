@@ -2708,6 +2708,35 @@ class TaskGuidanceTests(unittest.TestCase):
         self.assertNotIn("Context:", answer)
         self.assertNotIn("screenplay", answer)
 
+    def test_completed_task_still_gets_a_sourced_procedural_guide(self):
+        task = {
+            "id": "backup",
+            "title": "Software & Data Backup",
+            "state": "completed",
+            "dueDate": "2026-12-15",
+        }
+        answer = task_guidance.answer("tell me how to do it", [task])
+        self.assertIsNotNone(answer)
+        self.assertIn("already marked complete", answer)
+        self.assertIn("two backup copies", answer)
+        self.assertIn("CISA: Data Backup Options", answer)
+        self.assertIn("https://www.cisa.gov/sites/default/files/publications/data_backup_options.pdf", answer)
+
+    def test_unknown_task_does_not_receive_made_up_placeholder_steps(self):
+        task = {
+            "id": "unknown",
+            "title": "Prepare a specialized equipment report",
+            "state": "active",
+        }
+        with patch.object(task_guidance.wikipedia, "evidence", return_value=None):
+            answer = task_guidance.answer(
+                "how do I complete Prepare a specialized equipment report?", [task]
+            )
+        self.assertIsNotNone(answer)
+        self.assertIn("I don’t have a specific guide", answer)
+        self.assertIn("what the task involves", answer)
+        self.assertNotIn("Clarify what", answer)
+
     def test_task_guidance_ignores_a_matching_but_unrelated_article(self):
         tasks = [
             {

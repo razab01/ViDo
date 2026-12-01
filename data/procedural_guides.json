@@ -1,0 +1,177 @@
+[
+  {
+    "title": "bake a basic cake",
+    "aliases": ["bake a cake", "make a cake", "cooking cake", "cake recipe", "birthday cake", "sponge cake", "vanilla cake"],
+    "keywords": ["cake", "bake", "baking", "oven", "flour", "sugar", "eggs", "butter", "recipe", "sponge", "vanilla"],
+    "summary": "Mix a simple batter, bake it until set, then let it cool before serving.",
+    "materials": ["2 cups flour", "1 cup sugar", "2 eggs", "1 cup milk", "½ cup butter or oil", "2 tsp baking powder", "a pinch of salt"],
+    "steps": [
+      "Heat the oven to 180°C / 350°F and grease a cake tin.",
+      "Whisk the dry ingredients together in a bowl.",
+      "Beat the eggs, milk, and butter or oil, then stir into the dry mix until smooth.",
+      "Pour the batter into the tin and level the top.",
+      "Bake for 30–35 minutes, until a skewer inserted in the middle comes out clean.",
+      "Cool in the tin for 10 minutes, then turn out and serve."
+    ],
+    "tip": "Do not overmix the batter; a few small lumps are fine.",
+    "locationNeutral": true
+  },
+  {
+    "title": "boil rice",
+    "aliases": ["cook rice", "make rice", "rice recipe", "steam rice", "white rice"],
+    "keywords": ["rice", "boil", "cook", "water", "pot", "rinse", "simmer", "grain"],
+    "summary": "Rinse the grains, then simmer them in measured water until tender.",
+    "materials": ["1 cup rice", "1½ to 2 cups water", "a pinch of salt", "a saucepan with a lid"],
+    "steps": [
+      "Rinse the rice in a fine sieve until the water runs mostly clear.",
+      "Add the rice, water, and salt to a saucepan.",
+      "Bring to a boil, then reduce the heat to low and cover the pan.",
+      "Simmer for 12–15 minutes without lifting the lid.",
+      "Turn off the heat and let it rest, covered, for 5 minutes.",
+      "Fluff with a fork and serve."
+    ],
+    "tip": "Use less water for firm rice and a little more for softer rice.",
+    "locationNeutral": true
+  },
+  {
+    "title": "change a flat tire",
+    "aliases": ["replace a tire", "fix a flat", "change tire", "flat tyre", "spare tire"],
+    "keywords": ["tire", "tyre", "flat", "spare", "jack", "wheel", "bolt", "car"],
+    "summary": "Secure the car, lift it safely, swap the wheel, then tighten the bolts.",
+    "materials": ["spare tire", "car jack", "wheel wrench", "gloves", "warning triangle"],
+    "steps": [
+      "Park on a flat, solid surface, switch on the hazard lights, and apply the handbrake.",
+      "Place a warning triangle behind the car and make sure passengers stand clear.",
+      "Loosen the wheel bolts slightly while the car is still on the ground.",
+      "Lift the car with the jack at the manufacturer's marked lifting point.",
+      "Remove the bolts, take off the flat tire, and fit the spare.",
+      "Hand-tighten the bolts, lower the car, then tighten the bolts in a cross pattern.",
+      "Check the spare tire pressure and drive slowly to a tire shop."
+    ],
+    "tip": "Never place any part of your body under a car supported only by a jack.",
+    "locationNeutral": true
+  },
+  {
+    "title": "write a professional email",
+    "aliases": ["draft an email", "compose an email", "send an email", "email writing", "work email"],
+    "keywords": ["email", "mail", "write", "draft", "subject", "greeting", "professional", "message"],
+    "summary": "Use a clear subject, a short greeting, the main point first, and a simple close.",
+    "materials": ["recipient's name", "your purpose", "any dates or attachments", "a clear request"],
+    "steps": [
+      "Write a subject line that says exactly what the email is about.",
+      "Start with a short greeting and one sentence of context.",
+      "Put the main request or update in the first paragraph.",
+      "Add any details, dates, or attachments in short bullet points.",
+      "End with the next action you need from the reader.",
+      "Sign off politely and check names, spelling, and attachments before sending."
+    ],
+    "tip": "Keep it shorter than you think; if it needs more detail, use bullet points.",
+    "locationNeutral": true
+  },
+  {
+    "title": "clean a laptop keyboard",
+    "aliases": ["clean keyboard", "laptop cleaning", "clean computer keyboard", "remove dust from keyboard"],
+    "keywords": ["keyboard", "laptop", "clean", "dust", "keys", "brush", "cloth", "computer"],
+    "summary": "Power down, remove loose dust, then wipe the key surfaces gently.",
+    "materials": ["soft brush", "microfibre cloth", "screen-safe cleaner", "compressed air"],
+    "steps": [
+      "Shut down the laptop and unplug the charger.",
+      "Turn the laptop upside down and gently shake out loose crumbs.",
+      "Use a soft brush or compressed air to clear dust between the keys.",
+      "Lightly dampen a microfibre cloth with screen-safe cleaner, not water directly.",
+      "Wipe the key surfaces and the frame around them.",
+      "Let everything dry before powering the laptop back on."
+    ],
+    "tip": "Avoid spraying liquid directly onto the keyboard.",
+    "locationNeutral": true
+  },
+  {
+    "title": "make a cup of tea",
+    "aliases": ["brew tea", "prepare tea", "tea recipe", "make tea"],
+    "keywords": ["tea", "brew", "cup", "water", "kettle", "teabag", "leaves", "steep"],
+    "summary": "Heat water, steep the tea briefly, then remove the leaves or bag.",
+    "materials": ["tea leaves or a teabag", "hot water", "cup", "kettle"],
+    "steps": [
+      "Boil fresh water in a kettle.",
+      "Place a teabag or one teaspoon of tea leaves in a cup.",
+      "Pour the hot water over the tea.",
+      "Steep for 2–4 minutes, depending on how strong you like it.",
+      "Remove the teabag or strain the leaves, then add milk or sugar if you want."
+    ],
+    "tip": "Use fresh water for the clearest taste.",
+    "locationNeutral": true
+  },
+  {
+    "title": "set up a monthly budget",
+    "aliases": ["create a budget", "make a budget", "monthly budget", "personal budget", "plan spending"],
+    "keywords": ["budget", "money", "expenses", "income", "savings", "bills", "spending", "month"],
+    "summary": "List income, fixed bills, variable spending, and a savings target, then track it.",
+    "materials": ["last month's bank statement", "a spreadsheet or notebook", "a list of regular bills"],
+    "steps": [
+      "Write down your total monthly income after tax.",
+      "List fixed costs such as rent, utilities, insurance, and subscriptions.",
+      "Estimate variable costs such as food, transport, and entertainment.",
+      "Set a realistic savings target before discretionary spending.",
+      "Subtract costs and savings from income; adjust until the balance is not negative.",
+      "Review the budget weekly and update it when income or bills change."
+    ],
+    "tip": "Round expenses up slightly so small surprises do not break the plan.",
+    "locationNeutral": true
+  },
+  {
+    "title": "prepare for a job interview",
+    "aliases": ["interview preparation", "job interview prep", "get ready for interview", "interview practice"],
+    "keywords": ["interview", "job", "resume", "cv", "questions", "practice", "company", "role"],
+    "summary": "Research the role, prepare clear examples, and practise answers out loud.",
+    "materials": ["the job description", "your resume or CV", "notes about the company", "examples of past work"],
+    "steps": [
+      "Read the job description and note the top skills the employer wants.",
+      "Research the company and prepare two thoughtful questions about the role.",
+      "Choose three past examples that show results, teamwork, and problem-solving.",
+      "Practise concise answers out loud, especially 'tell me about yourself'.",
+      "Prepare your questions, route, and the details of who you will meet.",
+      "After the interview, send a short thank-you message."
+    ],
+    "tip": "Use specific results and numbers where you can; they are easier to remember.",
+    "locationNeutral": true
+  },
+  {
+    "title": "take a morning walk",
+    "aliases": ["morning walk", "go for a walk", "take a walk", "walking routine", "daily walk"],
+    "keywords": ["walk", "walking", "shoes", "route", "weather", "pace", "warm up", "cool down"],
+    "summary": "Choose a safe route, dress for the weather, and start at a comfortable pace.",
+    "materials": ["comfortable walking shoes", "weather-appropriate clothing", "water if needed"],
+    "steps": [
+      "Check the weather and choose a familiar sidewalk or trail; if it is dark, wear visible clothing and carry a light.",
+      "Wear supportive shoes and bring water when the walk will be long or the weather is warm.",
+      "Start with an easy pace for the first few minutes, then walk at a comfortable pace where you can still talk.",
+      "Slow down for the last few minutes before stopping; note the route or duration if you want to track the habit."
+    ],
+    "tip": "If you feel pain, dizziness, or unusual shortness of breath, stop and rest.",
+    "sources": [
+      {"title": "American Heart Association: Every Step Counts", "url": "https://www.heart.org/en/healthy-living/exercise-and-physical-activity/walking/every-step-counts"},
+      {"title": "American Heart Association: Warm Up, Cool Down", "url": "https://www.heart.org/en/healthy-living/exercise-and-physical-activity/fitness-basics/warm-up-cool-down"}
+    ],
+    "locationNeutral": true
+  },
+  {
+    "title": "back up software and data",
+    "aliases": ["software and data backup", "back up my files", "backup computer files", "back up data", "data backup", "computer backup"],
+    "keywords": ["backup", "backups", "files", "data", "computer", "software", "restore", "copies", "storage"],
+    "summary": "Identify important files, keep independent backup copies, and verify that you can restore them.",
+    "materials": ["an external drive or trusted backup service", "available storage space", "your important-file list"],
+    "steps": [
+      "List the folders and files you cannot replace, such as documents, photos, and project files.",
+      "Create at least two backup copies in addition to the working copy; use different storage types and keep one copy separate from the computer.",
+      "Turn on automatic backups or set a regular schedule, and protect sensitive backups with encryption and a strong account password.",
+      "Open a few backed-up files and perform a small test restore to confirm the backup works.",
+      "Record where the backups are stored and when they last completed; repeat the check after major changes."
+    ],
+    "tip": "A synced folder is not always a separate backup; deletions or ransomware may sync too.",
+    "sources": [
+      {"title": "CISA: Data Backup Options", "url": "https://www.cisa.gov/sites/default/files/publications/data_backup_options.pdf"},
+      {"title": "Canadian Centre for Cyber Security: Tips for Backing Up Your Information", "url": "https://www.cyber.gc.ca/en/guidance/tips-backing-your-information-itsap40002"}
+    ],
+    "locationNeutral": true
+  }
+]

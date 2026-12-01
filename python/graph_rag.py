@@ -16,6 +16,7 @@ import networkx as nx
 import arxiv
 import concept_graph
 import plan_booking
+import procedural_answers
 import rag_python
 import subject_advanced
 import task_guidance
@@ -676,6 +677,13 @@ def answer(
     doc_answer = _document_answer(question, documents)
     if doc_answer:
         return doc_answer
+
+    # Local procedural knowledge answers "how do I bake a cake?" without a
+    # generative model or an external lookup. It is ranked, extractive and
+    # rendered with templates, so the reply stays grounded and badge-free.
+    procedure = procedural_answers.answer(question)
+    if procedure:
+        return procedure
 
     # An explicit paper request is a source-type request, not a concept lookup.
     # It must win before the concept graph can claim a generic word such as

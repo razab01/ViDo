@@ -11,6 +11,7 @@ import type { PythonTaskInput } from '../ml-lab/pythonApi';
 import { documentAnswer, wantsDocumentOverview, type ChatDocument } from './documentAnswer';
 import { localFallbackAnswer, normalizeQuestion } from './localFallback';
 import { localTaskGuidanceAnswer } from './taskGuidance';
+import { proceduralAnswer } from './proceduralAnswers';
 
 export interface ChatTurn {
   question: string;
@@ -315,6 +316,9 @@ export async function answerLocally(question: string, context: BrainContext): Pr
 
   const dataAnswer = datasetAnswer(normalized, context);
   if (dataAnswer) return dataAnswer;
+
+  const procedure = proceduralAnswer(normalized);
+  if (procedure) return procedure;
 
   const wiki = await wikipediaAnswer(normalized);
   if (wiki) return wiki;

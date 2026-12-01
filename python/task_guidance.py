@@ -16,6 +16,7 @@ import re
 from datetime import date
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+import procedural_answers
 import query_planner
 import wikipedia
 
@@ -645,8 +646,7 @@ def completion_answer(question: str, task: dict, location: Optional[str] = None)
     """Give practical next steps grounded in current location-aware evidence."""
 
     title = _clean_text(task.get("title"))
-    if task.get("state") == "completed":
-        return f"“{title}” is already marked complete. You can revisit it whenever you want."
+    was_completed = task.get("state") == "completed"
 
     explicit_steps = _steps_from_task(task, include_fallback=False)
     notes = [note for note in list(task.get("checkpointNotes") or []) if note]
@@ -657,6 +657,22 @@ def completion_answer(question: str, task: dict, location: Optional[str] = None)
     # multi-search retrieval. Local concept cards never answer a "how do I
     # finish this" question, especially once the person has named a location.
     topic = _topic_from_task(task)
+
+    # A local procedural guide is the cleanest source for short how-to tasks.
+    # The user's own checklist always wins, and location-specific questions
+    # still use the current evidence path below.
+    if not explicit_steps:
+        local_guide = procedural_answers.guide_for_topic(title) or (
+            procedural_answers.guide_for_topic(topic) if topic else None
+        )
+        if local_guide and (not resolved_location or local_guide.get("locationNeutral", True)):
+            reply = procedural_answers.format_guide(local_guide, title_override=title)
+            if was_completed:
+                reply = f"“{title}” is already marked complete. For reference:\n{reply}"
+            if notes:
+                reply += f" You have already noted: {notes[-1]}."
+            return reply
+
     evidence_text = ""
     candidates: List[Tuple[float, str]] = []
     if topic:
@@ -701,7 +717,16 @@ def completion_answer(question: str, task: dict, location: Optional[str] = None)
     # Prefer the user's own checklist. When they only gave a short task title,
     # turn the retrieved evidence into steps instead of repeating the generic
     # "clarify / work through / check" fallback.
-    steps = explicit_steps or _steps_from_evidence(candidates) or _steps_from_task(task)
+    steps = explicit_steps or _steps_from_evidence(candidates) or _steps_from_task(
+        task, include_fallback=False
+    )
+    if not steps:
+        completed_note = " It is already marked complete." if was_completed else ""
+        return (
+            f"I don’t have a specific guide for “{title}” yet.{completed_note} "
+            "Add a description or checklist to the task and I can use those details, "
+            "or tell me what the task involves."
+        )
     checklist = " ".join(
         f"{index}) {_clean_text(step).rstrip(' .;:')}."
         for index, step in enumerate(steps, 1)
@@ -720,6 +745,8 @@ def completion_answer(question: str, task: dict, location: Optional[str] = None)
             parts.append(f"{label} {checklist}")
         if notes:
             parts.append(f"You have already noted: {notes[-1]}.")
+        if was_completed:
+            parts.insert(0, f"“{title}” is already marked complete. For reference:")
         return " ".join(parts)
 
     parts = [f"To finish “{title}”:"]
@@ -727,6 +754,8 @@ def completion_answer(question: str, task: dict, location: Optional[str] = None)
         parts.append(checklist)
     if notes:
         parts.append(f"You have already noted: {notes[-1]}.")
+    if was_completed:
+        parts.insert(0, f"“{title}” is already marked complete. For reference:")
     return " ".join(parts)
 
 

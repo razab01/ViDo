@@ -95,6 +95,12 @@ describe('chatBrain', () => {
     expect(integral).toMatch(/reverse of differentiation/i);
   });
 
+  it('answers everyday how-to questions from the local procedural guide set', async () => {
+    const answer = await answerLocally('how do I bake a cake?', context);
+    expect(answer).toContain('Heat the oven to 180');
+    expect(answer).toContain('Bake for 30');
+  });
+
   it('strips conversational filler before looking up a topic', async () => {
     mockedLookup.mockResolvedValueOnce({
       title: 'Nash equilibrium',

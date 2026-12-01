@@ -7,7 +7,7 @@
  */
 import React from 'react';
 
-const INLINE_TOKEN_RE = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+const INLINE_TOKEN_RE = /(\*\*[^*]+\*\*|`[^`]+`|https?:\/\/[^\s)]+)/g;
 const LIST_ITEM_RE = /^[-•*]\s+(.*)$/;
 const LABEL_RE = /^([A-Z][A-Za-z][A-Za-z /-]{1,28}):\s+(.*)$/;
 
@@ -28,6 +28,13 @@ const renderInline = (value: string): React.ReactNode[] =>
           <code key={index} className="vdb-message-code">
             {part.slice(1, -1)}
           </code>
+        );
+      }
+      if (/^https?:\/\//i.test(part)) {
+        return (
+          <a key={index} href={part} target="_blank" rel="noreferrer" className="underline underline-offset-2">
+            {part}
+          </a>
         );
       }
       return <React.Fragment key={index}>{part}</React.Fragment>;
