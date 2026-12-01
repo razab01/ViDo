@@ -51,4 +51,32 @@ describe('Converse documents', () => {
       })
     ).toBeNull();
   });
+
+  it('gives a grounded overview when the user asks about the sent PDF', () => {
+    const pdf: ChatDocument = {
+      ...document,
+      name: 'quarterly-report.pdf',
+      text:
+        'Quarterly report. Revenue grew 12% this quarter.\n\n' +
+        'Operating costs stayed flat. Next quarter focuses on retention.',
+    };
+    const answer = documentAnswer(
+      'tell me about the pdf which user is sending',
+      pdf
+    );
+
+    expect(answer).toMatch(/Here's the gist of "quarterly-report\.pdf"/i);
+    expect(answer).toContain('Revenue grew 12% this quarter');
+    expect(answer).toContain('Next quarter focuses on retention');
+    expect(answer).not.toMatch(/\b(?:Wikipedia|arXiv|Python|Local)\b/i);
+  });
+
+  it('keeps a specific question inside a document on the retrieval path', () => {
+    const answer = documentAnswer(
+      'what is the retry policy in this document?',
+      { ...document, text: 'Retry policy. Use three attempts with exponential backoff.' }
+    );
+    expect(answer).toMatch(/From "handbook\.txt"/i);
+    expect(answer).toContain('three attempts');
+  });
 });

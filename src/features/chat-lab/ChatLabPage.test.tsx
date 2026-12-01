@@ -551,6 +551,35 @@ describe('ChatLabPage', () => {
     expect(mockedExtract).toHaveBeenCalledTimes(1);
   });
 
+  it('summarizes a staged PDF when it is sent without a question', async () => {
+    mockedAvailable.mockResolvedValue(false);
+    const actual = await vi.importActual<typeof import('./chatBrain')>('./chatBrain');
+    mockedLocal.mockImplementation((question, context) =>
+      actual.answerLocally(question, context)
+    );
+    render(<ChatLabPage />);
+    await screen.findByText('Start a conversation');
+
+    const pdf = new File(['%PDF-1.4'], 'report.pdf', { type: 'application/pdf' });
+    fireEvent.change(screen.getByLabelText('Choose document'), {
+      target: { files: [pdf] },
+    });
+    expect(await screen.findByText(/ready to send/i)).toBeInTheDocument();
+
+    const send = screen.getByRole('button', { name: /send/i });
+    expect(send).not.toBeDisabled();
+    fireEvent.click(send);
+
+    const summary = await screen.findByText(/Here's the gist of "report\.pdf"/i);
+    expect(summary).toHaveTextContent('The project deadline is 2026-12-01');
+    expect(screen.queryByText(/Loaded "report\.pdf"/i)).not.toBeInTheDocument();
+    expect(
+      readThreads('demo-user-uid')[0].messages.some(
+        (message) => message.text === 'Tell me about this document.'
+      )
+    ).toBe(true);
+  });
+
   it('books Graph RAG plan items through the task callback', async () => {
     const onCreateTask = vi.fn();
     const dueDate = tomorrowDateString();

@@ -19,7 +19,11 @@ import { Button, Card } from '../../components/ui';
 import { buildTaskFlowchart } from '../../data/flowchart';
 import type { SampleTask } from '../../data/sampleTasks';
 import { handleTaskDraftMessage } from '../../data/taskCreation';
-import { loadChatDocument, type ChatDocument } from './documentAnswer';
+import {
+  loadChatDocument,
+  wantsDocumentOverview,
+  type ChatDocument,
+} from './documentAnswer';
 import { MessageText } from './MessageText';
 import { FlowchartPreview } from '../workspace/FlowchartPreview';
 import { profileData } from '../ml-lab/engine';
@@ -291,7 +295,9 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
         : Math.min(100, Math.round(micLevel * 100));
 
   const ask = async (raw: string) => {
-    const question = raw.trim();
+    // Sending a staged document with no text is a request to tell the user
+    // what is in it, not an empty message to discard.
+    const question = raw.trim() || (pendingDocument ? 'Tell me about this document.' : '');
     if (!question || busy) return;
     // The turn after a greeting tells us whether that wording moved the chat
     // forward. Feed that signal to the shared greeting selector before the new
@@ -375,7 +381,7 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
       setThreadDocument(userId, currentThread.id, attachedDocument);
       // A booking turn should go straight to the plan; the "Loaded…" aside is
       // only useful when the user is asking about the document itself.
-      if (!graphBookingRequest && !taskQuestion) {
+      if (!graphBookingRequest && !taskQuestion && !wantsDocumentOverview(resolved)) {
         addMessage(userId, currentThread.id, {
           id: id(),
           role: 'assistant',
@@ -1354,7 +1360,11 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
                 Enter to send · Shift+Enter for a new line
               </span>
             </div>
-            <Button size="sm" onClick={() => void ask(input)} disabled={busy || !input.trim()}>
+            <Button
+              size="sm"
+              onClick={() => void ask(input)}
+              disabled={busy || (!input.trim() && !pendingDocument)}
+            >
               <Send className="w-4 h-4" /> Send
             </Button>
           </div>

@@ -2449,6 +2449,40 @@ class DocumentAnswerTests(unittest.TestCase):
         self.assertIn("production freeze starts on 2026-12-01", answer)
         lookup.assert_not_called()
 
+    def test_tells_about_the_pdf_the_user_is_sending(self):
+        documents = [
+            {
+                "name": "quarterly-report.pdf",
+                "text": (
+                    "Quarterly report. Revenue grew 12% this quarter.\n\n"
+                    "Operating costs stayed flat. Next quarter focuses on retention."
+                ),
+            }
+        ]
+        with patch.object(graph_rag, "wikipedia_answer") as lookup:
+            answer = graph_rag.answer(
+                "tell me about the pdf which user is sending", [], [], documents=documents
+            )
+
+        self.assertIn('Here\'s the gist of "quarterly-report.pdf"', answer)
+        self.assertIn("Revenue grew 12% this quarter", answer)
+        self.assertIn("Next quarter focuses on retention", answer)
+        self.assertNotRegex(answer, r"\b(?:Wikipedia|arXiv|Python|Local)\b")
+        lookup.assert_not_called()
+
+    def test_specific_question_inside_a_document_still_uses_retrieval(self):
+        documents = [
+            {
+                "name": "handbook.txt",
+                "text": "Retry policy. Use three attempts with exponential backoff.",
+            }
+        ]
+        answer = graph_rag.answer(
+            "what is the retry policy in this document?", [], [], documents=documents
+        )
+        self.assertIn('From "handbook.txt"', answer)
+        self.assertIn("three attempts", answer)
+
 
 class ConceptGraphTests(unittest.TestCase):
     def test_one_shared_graph_has_partitions_and_cross_domain_links(self):

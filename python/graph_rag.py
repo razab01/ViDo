@@ -281,10 +281,82 @@ def _document_chunks(text: str) -> List[str]:
     return chunks
 
 
+# Questions about the loaded file itself ("tell me about the PDF the user is
+# sending") have no useful search terms inside the document. They need a short
+# grounded overview rather than a failed token-overlap lookup.
+_DOCUMENT_TARGET_RE = re.compile(
+    r"\b(?:pdf|document|doc|file|attachment|handbook|report|paper|uploaded|sending|sent|this|it|here)\b",
+    re.I,
+)
+_DOCUMENT_OVERVIEW_INTENT_RE = re.compile(
+    r"\b(?:tell|talk|say|about|summari[sz]e|summary|overview|gist|describe|explain|read|"
+    r"what(?:'s|\s+is|\s+does|\s+do)?|contain|contains|cover|covers|include|includes|"
+    r"inside|in|give|show|list)\b",
+    re.I,
+)
+_DOCUMENT_BOOKING_INTENT_RE = re.compile(
+    r"\b(?:book|booking|booked|schedule|create|add|save)\b", re.I
+)
+_DOCUMENT_OVERVIEW_IGNORE = set(
+    """
+    pdf document doc file attachment handbook report paper uploaded sending sent user this it here
+    tell talk say about summarize summarise summary overview gist describe explain read what does
+    contain contains cover covers include includes inside in give show list key points main
+    important highlights contents now please
+    """.split()
+)
+
+
+def _wants_document_overview(question: str) -> bool:
+    text = str(question or "")
+    if _DOCUMENT_BOOKING_INTENT_RE.search(text):
+        return False
+    if not _DOCUMENT_TARGET_RE.search(text):
+        return False
+    if not _DOCUMENT_OVERVIEW_INTENT_RE.search(text):
+        return False
+    # A question such as "what is the deadline in this document" names a topic
+    # inside the file, so it still belongs to the normal retrieval path.
+    content = [
+        word for word in tokens(text)
+        if word not in _DOCUMENT_OVERVIEW_IGNORE and word not in STOP_WORDS
+    ]
+    return not content
+
+
+def _document_summary(documents: Sequence[dict]) -> Optional[str]:
+    document = documents[0]
+    name = str(document.get("name") or "document")
+    sentences: List[str] = []
+    for raw_line in str(document.get("text") or "").splitlines():
+        line = re.sub(r"^\s*(?:[-•*–—]|\d+[.)])\s*", "", raw_line)
+        line = re.sub(r"\s+", " ", line).strip()
+        if not re.search(r"[A-Za-z]{2}", line):
+            continue
+        if re.match(r"^(?:page\s+\d+|https?://|www\.|copyright|confidential)", line, re.I):
+            continue
+        for piece in re.split(r"(?<=[.!?])\s+", line):
+            clean = piece.strip()
+            if len(clean) < 12 or len(clean) > 400:
+                continue
+            if clean not in sentences:
+                sentences.append(clean)
+    if not sentences:
+        return None
+
+    overview = " ".join(sentences[:4])
+    if len(overview) > 560:
+        overview = overview[:560].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+    return f'Here\'s the gist of "{name}": {overview}'
+
+
 def _document_answer(question: str, documents: Optional[Sequence[dict]]) -> Optional[str]:
     """Answer from the document loaded in Chat Lab, before generic Wikipedia."""
     if not documents:
         return None
+
+    if _wants_document_overview(question):
+        return _document_summary(documents)
 
     wanted = set(tokens(question))
     wanted.update(token.lower() for token in re.findall(r"[A-Za-z]*-?\d+", question))

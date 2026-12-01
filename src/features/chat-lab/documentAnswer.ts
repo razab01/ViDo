@@ -112,6 +112,53 @@ const tokenize = (value: string): string[] =>
     (token) => token.length > 1 && !STOP_WORDS.has(token)
   );
 
+const DOCUMENT_TARGET_RE =
+  /\b(?:pdf|document|doc|file|attachment|handbook|report|paper|uploaded|sending|sent|this|it|here)\b/i;
+const DOCUMENT_OVERVIEW_INTENT_RE =
+  /\b(?:tell|talk|say|about|summari[sz]e|summary|overview|gist|describe|explain|read|what(?:'s|\s+is|\s+does|\s+do)?|contain|contains|cover|covers|include|includes|inside|in|give|show|list)\b/i;
+const DOCUMENT_BOOKING_INTENT_RE = /\b(?:book|booking|booked|schedule|create|add|save)\b/i;
+const OVERVIEW_IGNORE = new Set([
+  'pdf', 'document', 'doc', 'file', 'attachment', 'handbook', 'report', 'paper',
+  'uploaded', 'sending', 'sent', 'user', 'this', 'it', 'here', 'tell', 'talk',
+  'say', 'about', 'summarize', 'summarise', 'summary', 'overview', 'gist',
+  'describe', 'explain', 'read', 'what', 'does', 'contain', 'contains', 'cover',
+  'covers', 'include', 'includes', 'inside', 'in', 'give', 'show', 'list', 'key',
+  'points', 'main', 'important', 'highlights', 'contents', 'now', 'please',
+]);
+
+/** True when the user is asking about the file itself, not a topic inside it. */
+export function wantsDocumentOverview(question: string): boolean {
+  const text = normalizeQuestion(question).toLowerCase();
+  if (DOCUMENT_BOOKING_INTENT_RE.test(text)) return false;
+  if (!DOCUMENT_TARGET_RE.test(text)) return false;
+  if (!DOCUMENT_OVERVIEW_INTENT_RE.test(text)) return false;
+  // "what is the deadline in this document" still needs normal retrieval.
+  return !tokenize(text).some((token) => !OVERVIEW_IGNORE.has(token));
+}
+
+/** Short grounded overview for "tell me about this PDF" style questions. */
+export function documentOverview(document: ChatDocument | null | undefined): string | null {
+  if (!document?.text?.trim()) return null;
+  const sentences: string[] = [];
+  for (const rawLine of document.text.split(/\n+/)) {
+    const line = rawLine
+      .replace(/^\s*(?:[-•*–—]|\d+[.)])\s*/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!/[A-Za-z]{2}/.test(line)) continue;
+    if (/^(?:page\s+\d+|https?:\/\/|www\.|copyright|confidential)/i.test(line)) continue;
+    for (const piece of line.split(/(?<=[.!?])\s+/)) {
+      const clean = piece.trim();
+      if (clean.length < 12 || clean.length > 400) continue;
+      if (!sentences.includes(clean)) sentences.push(clean);
+    }
+  }
+  if (!sentences.length) return null;
+  const excerpt = sentences.slice(0, 4).join(' ');
+  const trimmed = excerpt.length > 560 ? `${excerpt.slice(0, 560).trimEnd()}…` : excerpt;
+  return `Here's the gist of "${document.name || 'document'}": ${trimmed}`;
+}
+
 function chunkText(text: string): string[] {
   return String(text || '')
     .split(/\n\s*\n+/)
@@ -131,6 +178,8 @@ function chunkText(text: string): string[] {
 /** Answer from the loaded document using token-overlap retrieval. */
 export function documentAnswer(question: string, document: ChatDocument | null | undefined): string | null {
   if (!document?.text?.trim()) return null;
+
+  if (wantsDocumentOverview(question)) return documentOverview(document);
 
   const normalized = normalizeQuestion(question);
   const identifiers = normalized.match(/[A-Za-z]*-?\d+/g) ?? [];
