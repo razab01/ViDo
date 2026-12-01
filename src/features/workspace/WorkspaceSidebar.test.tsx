@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import {
+  COLLAPSED_SIDEBAR_WIDTH,
+  DEFAULT_SIDEBAR_WIDTH,
   SIDEBAR_WIDTH_STORAGE_KEY,
   WorkspaceSidebar,
 } from './WorkspaceSidebar';
@@ -26,14 +28,14 @@ describe('WorkspaceSidebar', () => {
     archived: 2,
   };
 
-  it('renders dashboard, tasks, and planning navigation items', () => {
+  it('renders dashboard, planning, and workspace tools without a settings footer', () => {
     render(
       <MemoryRouter initialEntries={['/preview']}>
         <WorkspaceSidebar counts={mockCounts} />
       </MemoryRouter>
     );
 
-    expect(screen.getByLabelText('Workspace navigation')).toHaveClass('vdb-workspace-rail');
+    expect(screen.getByLabelText('Workspace navigation')).toHaveClass('workspace-sidebar-scrollbar');
     expect(screen.getByText('DEMO')).toBeInTheDocument();
     expect(screen.getByText('Logged-in demo preview')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /dashboard/i })).toBeInTheDocument();
@@ -42,13 +44,10 @@ describe('WorkspaceSidebar', () => {
     expect(screen.getByRole('link', { name: /analytics/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /ml lab/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /converse/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /settings/i })).toHaveAttribute(
-      'href',
-      '/preview/settings'
-    );
+    expect(screen.queryByRole('link', { name: /^settings$/i })).not.toBeInTheDocument();
   });
 
-  it('keeps the GitHub-style three-zone layout and persisted resized width', () => {
+  it('honors the saved width and updates the resize value with the keyboard', () => {
     localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, '320');
 
     render(
@@ -60,9 +59,7 @@ describe('WorkspaceSidebar', () => {
     const rail = screen.getByLabelText('Workspace navigation');
     expect(rail).toHaveClass('workspace-sidebar-scrollbar');
     expect(rail).toHaveStyle({ width: '320px' });
-    expect(rail.querySelector('.vdb-rail-top')).not.toBeNull();
-    expect(rail.querySelector('.vdb-rail-scroll')).not.toBeNull();
-    expect(rail.querySelector('.vdb-rail-footer')).not.toBeNull();
+    expect(rail.querySelector('nav')).not.toBeNull();
 
     const separator = screen.getByRole('separator', { name: /resize sidebar/i });
     expect(separator).toHaveAttribute('aria-valuenow', '320');
@@ -70,17 +67,74 @@ describe('WorkspaceSidebar', () => {
     expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('336');
   });
 
-  it('calls the settings callback from the fixed footer', () => {
-    const handleOpenSettings = vi.fn();
-
+  it('does not render settings in the sidebar footer', () => {
     render(
       <MemoryRouter initialEntries={['/preview']}>
-        <WorkspaceSidebar counts={mockCounts} onOpenSettings={handleOpenSettings} />
+        <WorkspaceSidebar counts={mockCounts} />
       </MemoryRouter>
     );
 
-    fireEvent.click(screen.getByRole('link', { name: /settings/i }));
-    expect(handleOpenSettings).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('link', { name: /^settings$/i })).not.toBeInTheDocument();
+  });
+
+  it('supports controlled collapse and expansion', () => {
+    const handleToggle = vi.fn();
+    const { rerender } = render(
+      <MemoryRouter initialEntries={['/preview']}>
+        <WorkspaceSidebar counts={mockCounts} isCollapsed={false} onToggleCollapse={handleToggle} />
+      </MemoryRouter>
+    );
+    const sidebar = screen.getByLabelText('Workspace navigation');
+    expect(sidebar).toHaveStyle({ width: `${DEFAULT_SIDEBAR_WIDTH}px` });
+    fireEvent.click(screen.getByRole('button', { name: /collapse sidebar/i }));
+    expect(handleToggle).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MemoryRouter initialEntries={['/preview']}>
+        <WorkspaceSidebar counts={mockCounts} isCollapsed onToggleCollapse={handleToggle} />
+      </MemoryRouter>
+    );
+    expect(sidebar).toHaveStyle({ width: `${COLLAPSED_SIDEBAR_WIDTH}px` });
+    expect(screen.getByRole('button', { name: /expand sidebar/i })).toBeInTheDocument();
+  });
+
+  it('resizes the sidebar with pointer dragging and clamps at its minimum width', () => {
+    const handleWidthChange = vi.fn();
+    render(
+      <MemoryRouter initialEntries={['/preview']}>
+        <WorkspaceSidebar counts={mockCounts} onSidebarWidthChange={handleWidthChange} />
+      </MemoryRouter>
+    );
+
+    const separator = screen.getByRole('separator', { name: /resize sidebar/i });
+    fireEvent.mouseDown(separator, { clientX: 256 });
+    fireEvent.mouseMove(window, { clientX: 320 });
+    fireEvent.mouseUp(window);
+    expect(separator).toHaveAttribute('aria-valuenow', '320');
+    expect(handleWidthChange).toHaveBeenCalledWith(320);
+    expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('320');
+
+    fireEvent.mouseDown(separator, { clientX: 320 });
+    fireEvent.mouseMove(window, { clientX: 180 });
+    fireEvent.mouseUp(window);
+    expect(separator).toHaveAttribute('aria-valuenow', '240');
+  });
+
+  it('resets the sidebar width on double click and supports keyboard bounds', () => {
+    localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, '360');
+    render(
+      <MemoryRouter initialEntries={['/preview']}>
+        <WorkspaceSidebar counts={mockCounts} />
+      </MemoryRouter>
+    );
+
+    const separator = screen.getByRole('separator', { name: /resize sidebar/i });
+    fireEvent.doubleClick(separator);
+    expect(separator).toHaveAttribute('aria-valuenow', String(DEFAULT_SIDEBAR_WIDTH));
+    fireEvent.keyDown(separator, { key: 'Home' });
+    expect(separator).toHaveAttribute('aria-valuenow', '240');
+    fireEvent.keyDown(separator, { key: 'End' });
+    expect(separator).toHaveAttribute('aria-valuenow', '480');
   });
 
   it('keeps the Converse link available while working in ML Lab', () => {

@@ -32,6 +32,7 @@ import { HomeView } from './views/HomeView';
 import { ListView } from './views/ListView';
 import { CalendarView } from './views/CalendarView';
 import { AnalyticsView } from './views/AnalyticsView';
+import { SettingsModal } from './SettingsModal';
 import { NotFoundView } from './views/NotFoundView';
 import { TaskDetailModal } from './TaskDetailModal';
 import { TaskCreateModal } from './TaskCreateModal';
@@ -42,6 +43,7 @@ import { getTeamRepository } from '../teams/teamRepository';
 import { Team } from '../teams/types';
 import { useCalendar } from './useCalendar';
 import { usePlanningTargets } from './usePlanningTargets';
+import { useCategories } from './useCategories';
 import './workspace.css';
 
 export interface WorkspaceLayoutProps {
@@ -77,6 +79,7 @@ export const isKnownWorkspacePath = (pathname: string, basePath: string): boolea
     'archived',
     'calendar',
     'analytics',
+    'settings',
     'ml-lab',
     'chat-lab',
     'chat-zone',
@@ -120,6 +123,25 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
   // Team workspace state
   const [teams, setTeams] = useState<Team[]>([]);
   const [isCreateTeamOpen, setIsCreateTeamOpen] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('vido_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleToggleSidebar = () => {
+    setIsSidebarCollapsed((previous) => {
+      const next = !previous;
+      try {
+        localStorage.setItem('vido_sidebar_collapsed', String(next));
+      } catch {
+        // Ignore unavailable storage.
+      }
+      return next;
+    });
+  };
 
   const loadTeams = async () => {
     try {
@@ -145,6 +167,7 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
   // users and in localStorage for the shareable preview.
   const calendar = useCalendar(authUser?.uid, isLive ? 'live' : 'demo');
   const planningTargets = usePlanningTargets(authUser?.uid, isLive ? 'live' : 'demo');
+  const categoriesState = useCategories(authUser?.uid, isLive ? 'live' : 'demo');
 
   // Saved ML models are scoped to the active user. Rebuild the in-memory
   // artifact quietly when the user returns on a fresh page load.
@@ -215,7 +238,18 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const isSettingsRoute = location.pathname.endsWith('/settings');
+  const showSettingsModal = isSettingsOpen || isSettingsRoute;
+
+  const handleCloseSettings = () => {
+    setIsSettingsOpen(false);
+    if (isSettingsRoute) {
+      navigate(basePath, { replace: true });
+    }
+  };
 
   const todayStr = getTodayDateString();
   const benchmarkDateStr = isPreview ? BENCHMARK_DATE_STR : todayStr;
@@ -499,6 +533,8 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
           isPreview={isPreview}
           basePath={basePath}
           user={user}
+          isCollapsed={isSidebarCollapsed}
+          onToggleCollapse={handleToggleSidebar}
           counts={{
             total: tasks.filter((t) => t.state === 'active').length,
             today: views.today.length,
@@ -522,8 +558,13 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
             title={headerInfo.title}
             subtitle={headerInfo.subtitle}
             isPreview={isPreview}
+            basePath={basePath}
+            isSettings={showSettingsModal}
+            isSidebarCollapsed={isSidebarCollapsed}
+            onToggleSidebar={handleToggleSidebar}
             user={user}
             authMode={authMode}
+            onOpenSettings={() => setIsSettingsOpen(true)}
             onSignOut={handleSignOut}
             onRespondInvitation={async (invitationId, accept) => {
               const repo = getTeamRepository();
@@ -715,6 +756,7 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
                   />
                 }
               />
+              <Route path="settings" element={null} />
               <Route path="ml-lab" element={<MLLabPage userId={user.id} />} />
               <Route
                 path="converse"
@@ -797,6 +839,17 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
           setTeams((prev) => [...prev, newTeam]);
           navigate(`${basePath}/team/${newTeam.id}`);
         }}
+      />
+
+      <SettingsModal
+        isOpen={showSettingsModal}
+        onClose={handleCloseSettings}
+        isPreview={isPreview}
+        user={user}
+        categories={categoriesState.categories}
+        onAddCategory={categoriesState.addCategory}
+        onDeleteCategory={categoriesState.deleteCategory}
+        onSignOut={handleSignOut}
       />
 
       {/* Floating Confirmation Toast */}

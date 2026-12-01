@@ -62,7 +62,7 @@ export const TaskCreateModal: React.FC<TaskCreateModalProps> = ({
   const [dueDate, setDueDate] = useState(() => initialDueDate || realTodayStr);
   const [dueTime, setDueTime] = useState(() => initialDueTime ?? getDefaultDueTime());
   const [priority, setPriority] = useState<'high' | 'medium' | 'low' | ''>('medium');
-  const [category, setCategory] = useState<'personal' | 'home' | 'work'>('personal');
+  const [category, setCategory] = useState<SampleTask['category']>('personal');
   const [flowchart, setFlowchart] = useState<TaskFlowchart | null>(initialFlowchart ?? null);
   const [submittedNotice, setSubmittedNotice] = useState(false);
 
