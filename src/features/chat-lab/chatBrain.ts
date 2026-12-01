@@ -8,7 +8,7 @@
 import type { Dataset, Profile, Suggestion } from '../ml-lab/engine';
 import { lookupTopic, lookupTopicWord } from '../ml-lab/topicLookup';
 import type { PythonTaskInput } from '../ml-lab/pythonApi';
-import { documentAnswer, type ChatDocument } from './documentAnswer';
+import { documentAnswer, wantsDocumentOverview, type ChatDocument } from './documentAnswer';
 import { localFallbackAnswer, normalizeQuestion } from './localFallback';
 import { localTaskGuidanceAnswer } from './taskGuidance';
 
@@ -300,7 +300,11 @@ export async function wikipediaAnswer(question: string): Promise<string | null> 
  */
 export async function answerLocally(question: string, context: BrainContext): Promise<string | null> {
   const normalized = normalizeQuestion(question);
-  const taskGuidance = localTaskGuidanceAnswer(normalized, context.tasks ?? []);
+  const isDocumentOverview =
+    Boolean(context.document) && wantsDocumentOverview(normalized);
+  const taskGuidance = isDocumentOverview
+    ? null
+    : localTaskGuidanceAnswer(normalized, context.tasks ?? []);
   if (taskGuidance) return taskGuidance;
 
   const quick = localFallbackAnswer(normalized);

@@ -340,7 +340,12 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
     const hasDocument = Boolean(activeDocument);
     const graphBookingActive = Boolean(currentThread.booking);
     const taskMutation = findTaskMutation(resolved, mutationTasks, history);
-    const taskQuestion = !taskMutation && wantsTaskGuidance(resolved, taskContext);
+    const documentOverviewRequest =
+      Boolean(activeDocument) && wantsDocumentOverview(resolved);
+    const taskQuestion =
+      !taskMutation &&
+      !documentOverviewRequest &&
+      wantsTaskGuidance(resolved, taskContext);
     const pythonAvailable = await isPythonAvailable();
 
     // The DPO router only helps with task-request wording. Deterministic

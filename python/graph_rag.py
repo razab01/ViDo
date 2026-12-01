@@ -633,9 +633,12 @@ def answer(
 
     # The workspace task records are first-class chat context. Status reads and
     # "how do I finish this" guidance must beat dataset and encyclopedia routes.
-    task_text = task_guidance.answer(question, tasks, location=location)
-    if task_text:
-        return task_text
+    # A loaded document overview ("tell me about this PDF") belongs to the file,
+    # not to the task list, even when tasks are in context.
+    if not (documents and _wants_document_overview(question)):
+        task_text = task_guidance.answer(question, tasks, location=location)
+        if task_text:
+            return task_text
 
     # Assigned before any paper lookup; declared here so the nested helper can
     # safely refer to it even if routing returns early.

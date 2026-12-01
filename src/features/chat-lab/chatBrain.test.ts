@@ -144,4 +144,34 @@ describe('chatBrain', () => {
     expect(answer).not.toContain('Strategy (from Greek');
     expect(answer).not.toContain('In the sense of the art of the general');
   });
+
+  it('summarizes a loaded document instead of answering task status', async () => {
+    const answer = await answerLocally('Tell me about this document.', {
+      ...context,
+      document: {
+        id: 'doc-1',
+        name: 'quarterly-report.pdf',
+        text: 'Quarterly report. Revenue grew 12% this quarter. Operating costs stayed flat.',
+        loadedAt: 1,
+        size: 100,
+        mime: 'application/pdf',
+      },
+      tasks: [
+        {
+          id: 'T1',
+          title: 'Review budget',
+          state: 'active',
+          dueDate: '2026-11-17',
+          dueTime: '16:00',
+          priority: 'high',
+          category: 'work',
+        },
+      ],
+    });
+
+    expect(answer).toContain('Here\'s the gist of "quarterly-report.pdf"');
+    expect(answer).toContain('Revenue grew 12%');
+    expect(answer).not.toContain('active tasks');
+    expect(answer).not.toContain('Review budget');
+  });
 });

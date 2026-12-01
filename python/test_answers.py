@@ -2483,6 +2483,39 @@ class DocumentAnswerTests(unittest.TestCase):
         self.assertIn('From "handbook.txt"', answer)
         self.assertIn("three attempts", answer)
 
+    def test_document_overview_wins_over_task_status(self):
+        documents = [
+            {
+                "name": "quarterly-report.pdf",
+                "text": "Quarterly report. Revenue grew 12% this quarter. Operating costs stayed flat.",
+            }
+        ]
+        tasks = [
+            {
+                "id": "T1",
+                "title": "Review budget",
+                "status": "active",
+                "dueDate": "2026-11-17",
+                "dueTime": "16:00",
+                "priority": "high",
+                "category": "work",
+            }
+        ]
+        with patch.object(graph_rag, "wikipedia_answer") as lookup:
+            answer = graph_rag.answer(
+                "Tell me about this document.",
+                [],
+                [],
+                documents=documents,
+                tasks=tasks,
+            )
+
+        self.assertIn('Here\'s the gist of "quarterly-report.pdf"', answer)
+        self.assertIn("Revenue grew 12%", answer)
+        self.assertNotIn("active tasks", answer.lower())
+        self.assertNotIn("Review budget", answer)
+        lookup.assert_not_called()
+
 
 class ConceptGraphTests(unittest.TestCase):
     def test_one_shared_graph_has_partitions_and_cross_domain_links(self):
