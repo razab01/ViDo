@@ -2623,7 +2623,9 @@ class TaskGuidanceTests(unittest.TestCase):
             with self.subTest(question=question):
                 answer = task_guidance.answer(question, self.TASKS, date(2030, 12, 1))
                 self.assertIsNotNone(answer)
-                self.assertIn("2 active tasks", answer)
+                self.assertIn("Draft spec", answer)
+                self.assertIn("Call plumber", answer)
+                self.assertRegex(answer, r"(All 2 tasks|2 active tasks)")
                 self.assertNotIn("Wikipedia", answer)
                 self.assertNotIn("Secrets", answer)
 
@@ -2640,9 +2642,23 @@ class TaskGuidanceTests(unittest.TestCase):
         answer = task_guidance.answer(
             "list all the tasks I have", tasks, date(2030, 12, 1)
         )
-        self.assertIn("9 active tasks", answer)
+        self.assertIn("All 9 tasks", answer)
         for index in range(1, 10):
             self.assertIn(f"{index}. “Task {index}” — active", answer)
+
+    def test_list_all_tasks_includes_archived(self):
+        tasks = [
+            {"id": "t1", "title": "Active task", "state": "active", "dueDate": "2030-12-01"},
+            {"id": "t2", "title": "Done task", "state": "completed", "dueDate": "2030-11-20"},
+            {"id": "t3", "title": "Old task", "state": "active", "dueDate": "2030-10-01", "isArchived": True},
+        ]
+        answer = task_guidance.answer("list all tasks", tasks, date(2030, 12, 1))
+        self.assertIsNotNone(answer)
+        self.assertIn("All 3 tasks", answer)
+        self.assertIn("Active task", answer)
+        self.assertIn("Done task", answer)
+        self.assertIn("Old task", answer)
+        self.assertIn("archived", answer)
 
     def test_completion_help_leads_with_current_web_evidence(self):
         tasks = [

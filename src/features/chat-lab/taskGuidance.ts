@@ -69,7 +69,7 @@ export const buildTaskContext = (
 ): PythonTaskInput[] => {
   const byId = new Map<string, PythonTaskInput>();
   for (const task of [...(tasks ?? []), lastTask]) {
-    if (!task || task.isArchived) continue;
+    if (!task) continue;
     const serialised = serializeTask(task);
     const key = serialised.id || serialised.title.toLowerCase();
     if (!byId.has(key)) byId.set(key, serialised);
@@ -123,9 +123,15 @@ const dueLabel = (task: PythonTaskInput): string => {
   return ` due ${task.dueDate}${task.dueTime ? ` at ${task.dueTime}` : ''}`;
 };
 
+const taskStateLabel = (task: PythonTaskInput): string => {
+  if (task.isArchived) {
+    return task.state === 'completed' ? 'archived, complete' : 'archived';
+  }
+  return task.state === 'completed' ? 'complete' : 'active';
+};
+
 const taskLine = (task: PythonTaskInput, index: number): string => {
-  const state = task.state === 'completed' ? 'complete' : 'active';
-  const details = [`${state}${dueLabel(task)}`];
+  const details = [`${taskStateLabel(task)}${dueLabel(task)}`];
   if (task.priority) details.push(`priority ${clean(task.priority)}`);
   if (task.category) details.push(`category ${clean(task.category)}`);
   return `${index}. “${clean(task.title)}” — ${details.join('; ')}.`;
@@ -136,14 +142,15 @@ const numberedTasks = (items: PythonTaskInput[]): string =>
 
 const statusAnswer = (question: string, tasks: PythonTaskInput[]): string => {
   const lower = String(question ?? '').toLowerCase();
-  const visible = tasks.filter((task) => !task.isArchived);
-  const active = visible.filter((task) => task.state !== 'completed');
-  const completed = visible.filter((task) => task.state === 'completed');
+  const visible = tasks.filter((task) => task && clean(task.title));
+  const archived = visible.filter((task) => task.isArchived);
+  const unarchived = visible.filter((task) => !task.isArchived);
+  const active = unarchived.filter((task) => task.state !== 'completed');
+  const completed = unarchived.filter((task) => task.state === 'completed');
   const selected = selectTaskForQuestion(question, visible);
 
   if (selected) {
-    const state = selected.state === 'completed' ? 'complete' : 'active';
-    const parts = [`“${clean(selected.title)}” is ${state}.`];
+    const parts = [`“${clean(selected.title)}” is ${taskStateLabel(selected)}.`];
     if (selected.dueDate) parts.push(`Due ${selected.dueDate}${selected.dueTime ? ` at ${selected.dueTime}` : ''}.`);
     if (selected.priority) parts.push(`Priority: ${clean(selected.priority)}.`);
     if (selected.category) parts.push(`Category: ${clean(selected.category)}.`);
@@ -154,7 +161,14 @@ const statusAnswer = (question: string, tasks: PythonTaskInput[]): string => {
   }
 
   if (/\b(?:how many|count|number)\b/.test(lower)) {
-    return `You have ${active.length} active ${active.length === 1 ? 'task' : 'tasks'} and ${completed.length} completed ${completed.length === 1 ? 'task' : 'tasks'}.`;
+    const archivedPart = archived.length
+      ? ` and ${archived.length} archived ${archived.length === 1 ? 'task' : 'tasks'}`
+      : '';
+    return `You have ${active.length} active ${active.length === 1 ? 'task' : 'tasks'}, ${completed.length} completed ${completed.length === 1 ? 'task' : 'tasks'}${archivedPart}.`;
+  }
+  if (/\b(?:archived|archive)\b/.test(lower)) {
+    if (!archived.length) return 'No tasks are archived.';
+    return `Archived:\n${numberedTasks(archived)}`;
   }
   if (/\b(?:completed|finished|done)\b/.test(lower)) {
     if (!completed.length) return 'No tasks are marked complete yet.';
@@ -179,11 +193,18 @@ const statusAnswer = (question: string, tasks: PythonTaskInput[]): string => {
     return `Upcoming:\n${numberedTasks(upcoming)}`;
   }
   if (!visible.length) return 'You do not have any tasks to update yet.';
+  if (/\ball\b/.test(lower)) {
+    return `All ${visible.length} ${visible.length === 1 ? 'task' : 'tasks'}:\n${numberedTasks(visible)}`;
+  }
   if (!active.length) {
     const plural = completed.length === 1 ? 'task is' : 'tasks are';
-    return `All ${completed.length} ${plural} complete:\n${numberedTasks(completed)}`;
+    const archivedPart = archived.length ? ` ${archived.length} archived.` : '';
+    return `All ${completed.length} ${plural} complete:\n${numberedTasks(completed)}${archivedPart}`;
   }
-  const extra = completed.length ? ` You have ${completed.length} completed.` : '';
+  const extraParts: string[] = [];
+  if (completed.length) extraParts.push(`${completed.length} completed`);
+  if (archived.length) extraParts.push(`${archived.length} archived`);
+  const extra = extraParts.length ? ` You also have ${extraParts.join(' and ')}.` : '';
   return `You have ${active.length} active ${active.length === 1 ? 'task' : 'tasks'}:\n${numberedTasks(active)}${extra}`;
 };
 

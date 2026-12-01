@@ -77,7 +77,7 @@ describe('taskGuidance', () => {
   it('recognises conversational all-task wording without encyclopedia routing', () => {
     expect(wantsTaskGuidance('ok tell me all task I have', context)).toBe(true);
     const answer = localTaskGuidanceAnswer('ok tell me all task I have', context);
-    expect(answer).toContain('1 active task');
+    expect(answer).toMatch(/All 1 task|1 active task/);
     expect(answer).toContain('Draft spec');
     expect(answer).not.toMatch(/Wikipedia|Secrets/i);
   });
@@ -143,10 +143,25 @@ describe('taskGuidance', () => {
     expect(buildTaskContext(manyTasks)).toHaveLength(15);
 
     const answer = localTaskGuidanceAnswer('list all the tasks I have', many);
-    expect(answer).toContain('15 active tasks');
+    expect(answer).toContain('All 15 tasks');
     for (let index = 1; index <= 15; index += 1) {
       expect(answer).toContain(`${index}. “Task ${index}” — active`);
     }
+  });
+
+  it('lists all tasks including archived when asked for all', () => {
+    const archived: PythonTaskInput = {
+      id: 't3',
+      title: 'Old archived task',
+      state: 'completed',
+      category: 'work',
+      isArchived: true,
+    };
+    const answer = localTaskGuidanceAnswer('list all tasks', [...context, archived]);
+    expect(answer).toContain('All 2 tasks');
+    expect(answer).toContain('Draft spec');
+    expect(answer).toContain('Old archived task');
+    expect(answer).toContain('archived');
   });
 
   it('resolves indexed follow-ups from the last numbered task list', () => {

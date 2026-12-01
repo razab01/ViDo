@@ -185,12 +185,17 @@ def _task_summary(task: dict) -> str:
     return f"“{title}” ({state}{_date_label(task)})"
 
 
+def _task_state_label(task: dict) -> str:
+    if task.get("isArchived"):
+        return "archived, complete" if task.get("state") == "completed" else "archived"
+    return "complete" if task.get("state") == "completed" else "active"
+
+
 def _task_line(task: dict, index: int) -> str:
     """One readable, indexed line in a task list."""
 
     title = _clean_text(task.get("title"))
-    state = "complete" if task.get("state") == "completed" else "active"
-    details = [f"{state}{_date_label(task)}"]
+    details = [f"{_task_state_label(task)}{_date_label(task)}"]
     priority = _clean_text(task.get("priority"))
     category = _clean_text(task.get("category"))
     if priority:
@@ -222,15 +227,16 @@ def status_answer(
     """Answer status and progress reads from the workspace task records."""
 
     today = reference_date or date.today()
-    visible = [task for task in tasks if not task.get("isArchived")]
-    active = [task for task in visible if task.get("state") != "completed"]
-    completed = [task for task in visible if task.get("state") == "completed"]
+    visible = [task for task in tasks if _clean_text(task.get("title"))]
+    archived = [task for task in visible if task.get("isArchived")]
+    unarchived = [task for task in visible if not task.get("isArchived")]
+    active = [task for task in unarchived if task.get("state") != "completed"]
+    completed = [task for task in unarchived if task.get("state") == "completed"]
     lower = str(question or "").lower()
     selected = select_task(question, visible)
 
     if selected:
-        state = "complete" if selected.get("state") == "completed" else "active"
-        parts = [f"“{_clean_text(selected.get('title'))}” is {state}."]
+        parts = [f"“{_clean_text(selected.get('title'))}” is {_task_state_label(selected)}."]
         if selected.get("dueDate"):
             due_time = _clean_text(selected.get("dueTime"))
             time_part = f" at {due_time}" if due_time else ""
@@ -247,11 +253,21 @@ def status_answer(
         return " ".join(parts)
 
     if re.search(r"\b(?:how many|count|number)\b", lower):
+        archived_part = (
+            f" and {len(archived)} archived {'task' if len(archived) == 1 else 'tasks'}"
+            if archived
+            else ""
+        )
         return (
             f"You have {len(active)} active "
-            f"{'task' if len(active) == 1 else 'tasks'} and {len(completed)} completed "
-            f"{'task' if len(completed) == 1 else 'tasks'}."
+            f"{'task' if len(active) == 1 else 'tasks'}, {len(completed)} completed "
+            f"{'task' if len(completed) == 1 else 'tasks'}{archived_part}."
         )
+
+    if re.search(r"\b(?:archived|archive)\b", lower):
+        if not archived:
+            return "No tasks are archived."
+        return f"Archived:\n{_numbered_tasks(archived)}"
 
     if re.search(r"\b(?:completed|finished|done)\b", lower):
         if not completed:
@@ -288,11 +304,23 @@ def status_answer(
     if not visible:
         return "You do not have any tasks to update yet."
 
+    if re.search(r"\ball\b", lower):
+        return (
+            f"All {len(visible)} {'task' if len(visible) == 1 else 'tasks'}:\n"
+            f"{_numbered_tasks(visible)}"
+        )
+
     if not active:
         plural = "task is" if len(completed) == 1 else "tasks are"
-        return f"All {len(completed)} {plural} complete:\n{_numbered_tasks(completed)}"
+        archived_part = f" {len(archived)} archived." if archived else ""
+        return f"All {len(completed)} {plural} complete:\n{_numbered_tasks(completed)}{archived_part}"
 
-    extra = f" You have {len(completed)} completed." if completed else ""
+    extra_parts = []
+    if completed:
+        extra_parts.append(f"{len(completed)} completed")
+    if archived:
+        extra_parts.append(f"{len(archived)} archived")
+    extra = f" You also have {' and '.join(extra_parts)}." if extra_parts else ""
     return (
         f"You have {len(active)} active "
         f"{'task' if len(active) == 1 else 'tasks'}:\n{_numbered_tasks(active)}{extra}"
