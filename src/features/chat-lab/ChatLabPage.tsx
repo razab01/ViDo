@@ -634,8 +634,12 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
             text: bookingConfirmation(created),
             pending: false,
           });
-        } catch {
+        } catch (error) {
           const retryTasks = actions.tasks;
+          const detail =
+            error instanceof Error && error.message
+              ? error.message
+              : 'One of those plan items has an invalid due date.';
           setThreadBooking(userId, currentThread.id, {
             tasks: retryTasks,
             pending: {
@@ -645,7 +649,7 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
             },
           });
           patchMessage(userId, currentThread.id, pendingMessage.id, {
-            text: 'One of those plan items has dates I cannot book yet. Please give a valid due date.',
+            text: `${detail} Please give a valid due date.`,
             pending: false,
           });
         }

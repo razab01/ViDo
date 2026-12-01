@@ -48,6 +48,38 @@ describe('planBooking', () => {
     expect(bookingConfirmation([task])).toContain('All set — I booked "Draft spec"');
   });
 
+  it('shifts stale plan dates forward dynamically', () => {
+    const now = new Date('2026-12-01T16:09:00');
+    const planned = {
+      title: 'Monthly Goal Setting & Planning',
+      dueDate: '2026-12-01',
+      dueTime: '09:00',
+      priority: 'high',
+      category: 'work',
+    } as unknown as PythonPlanTask;
+
+    const task = plannedTaskToSampleTask(planned, now);
+
+    expect(task.dueDate).toBe('2026-12-01');
+    expect(task.dueTime).toBe('23:59');
+  });
+
+  it('moves past plan dates to today dynamically', () => {
+    const now = new Date('2026-12-15T10:00:00');
+    const planned = {
+      title: 'Old plan item',
+      dueDate: '2026-12-01',
+      dueTime: '09:00',
+      priority: 'medium',
+      category: 'work',
+    } as unknown as PythonPlanTask;
+
+    const task = plannedTaskToSampleTask(planned, now);
+
+    expect(task.dueDate).toBe('2026-12-15');
+    expect(task.dueTime).toBe('23:59');
+  });
+
   it.each([
     'book the task',
     'schedule task',

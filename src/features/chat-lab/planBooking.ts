@@ -10,6 +10,7 @@ import { parseFlowchartSteps } from '../../data/flowchart';
 import type { SampleTask } from '../../data/sampleTasks';
 import { buildSampleTask } from '../../data/taskFactory';
 import { parseTaskDraft } from '../../data/taskCreation';
+import { getCurrentTimeString, getTodayDateString } from '../../utils/dateUtils';
 import type { PythonBookingState, PythonPlanTask } from '../ml-lab/pythonApi';
 
 const optionalText = (value?: string): string | undefined => {
@@ -131,13 +132,34 @@ export function plannedTaskToSampleTask(
     .join(' -> ');
   const priority = optionalText(task.priority);
   const category = optionalText(task.category);
+  const today = getTodayDateString(now);
+  const currentTime = getCurrentTimeString(now);
+
+  // Plan documents often carry fixed calendar dates. Keep them bookable by
+  // shifting stale dates forward dynamically instead of failing validation.
+  let dueDate = optionalText(task.dueDate) || '';
+  let dueTime = optionalText(task.dueTime);
+  if (dueDate && dueDate < today) {
+    dueDate = today;
+  }
+  if (dueDate === today && dueTime && dueTime <= currentTime) {
+    dueTime = undefined;
+  }
+
+  let startDate = optionalText(task.startDate);
+  if (startDate && startDate < today) {
+    startDate = today;
+  }
+  if (startDate && dueDate && startDate > dueDate) {
+    startDate = dueDate;
+  }
 
   return buildSampleTask({
     title: task.title || 'Untitled plan',
     description: optionalText(task.description),
-    startDate: optionalText(task.startDate),
-    dueDate: optionalText(task.dueDate) || '',
-    dueTime: optionalText(task.dueTime),
+    startDate,
+    dueDate,
+    dueTime,
     priority:
       priority === 'high' || priority === 'medium' || priority === 'low'
         ? priority
