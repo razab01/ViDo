@@ -46,6 +46,40 @@ ROLE_CUE = re.compile(
     re.I,
 )
 
+# Task titles are personal shorthand ("Investor meeting", "Renew passport").
+# They rarely match an encyclopedia article, so the planner adds a few
+# domain-aware rewrites before falling back to generic word windows. These are
+# search queries only; none of this wording is shown in a chat reply.
+TASK_SEARCH_ALIASES = {
+    "investor": ("investor relations", "business meeting", "shareholder meeting", "investor presentation"),
+    "meeting": ("meeting agenda", "agenda", "meeting management", "business meeting"),
+    "presentation": ("business presentation", "presentation skills"),
+    "report": ("business report", "report writing"),
+    "interview": ("job interview", "interview preparation"),
+    "registration": ("registration process", "vehicle registration"),
+    "renewal": ("renewal process", "registration renewal"),
+    "permit": ("permit application", "license application"),
+    "license": ("licence application", "permit application"),
+    "claim": ("insurance claim", "claims process"),
+    "tax": ("tax return", "income tax"),
+    "budget": ("budgeting", "financial planning"),
+    "purchase": ("procurement", "purchasing"),
+    "travel": ("travel planning", "trip planning"),
+    "event": ("event planning", "event management"),
+}
+
+# Commonsense head nouns benefit from a context rewrite even when the title
+# has no modifier ("Meeting", "Presentation"). Keep the list short so generic
+# personal tasks do not get unrelated business results.
+TASK_HEAD_REWRITES = frozenset({
+    "meeting", "presentation", "report", "event", "interview", "budget",
+    "claim", "permit", "license", "licence", "registration", "renewal",
+})
+_TASK_GENERIC_SEARCH_WORDS = frozenset({
+    "agenda", "management", "process", "relations", "requirements", "checklist",
+    "presentation",
+})
+
 
 @dataclass(frozen=True)
 class SearchPlan:
@@ -205,19 +239,56 @@ def plan(
     )
 
 
-def task_variants(topic: str, location: Optional[str] = None, limit: int = 4) -> Tuple[str, ...]:
-    """Keep task guidance's best-of-N selector, now with phrase combinations."""
+def _task_rewrites(cleaned: str, words: Sequence[str]) -> List[str]:
+    """Add concept-shaped searches for a personal task title.
+
+    A task title is not expected to be an article title. "Investor meeting"
+    should still reach meeting and investor-relations evidence, so familiar
+    words are rewritten to their wider concept before generic word windows.
+    """
+
+    lowered = cleaned.lower()
+    head = words[-1].lower() if words else ""
+    rewrites: List[str] = []
+    for key, aliases in TASK_SEARCH_ALIASES.items():
+        if not re.search(rf"\b{re.escape(key)}\b", lowered):
+            continue
+        for alias in aliases:
+            rewrites.append(alias)
+            if (
+                head
+                and head != key
+                and alias.lower() not in _TASK_GENERIC_SEARCH_WORDS
+                and alias.lower().split()[-1] not in _TASK_GENERIC_SEARCH_WORDS
+                and re.search(rf"\b{re.escape(head)}\b", alias.lower()) is None
+            ):
+                rewrites.append(f"{alias} {head}")
+    if head in TASK_HEAD_REWRITES:
+        rewrites.extend([f"business {head}", f"{head} agenda", f"{head} management"])
+    if len(words) > 1:
+        rewrites.append(head)
+    return rewrites
+
+
+def task_variants(topic: str, location: Optional[str] = None, limit: int = 6) -> Tuple[str, ...]:
+    """Build several distinct Graph RAG searches from one personal task.
+
+    The selector keeps the task title, adds concept aliases and head-noun
+    rewrites, then falls back to multi-word windows, procedural suffixes and
+    any concept-graph path. Only the strongest procedural evidence is shown.
+    """
 
     cleaned = re.sub(r"\s+", " ", str(topic or "")).strip()
     if not cleaned:
         return ()
-    words = _words(cleaned, drop_stop_words=False)
+    words = [word for word in _words(cleaned, drop_stop_words=False) if len(word) >= 3]
     variants: List[str] = [cleaned]
+    variants.extend(_task_rewrites(cleaned, words))
 
     if location:
         core_words = [
             word for word in words
-            if word.lower() not in TASK_ACTION_WORDS and len(word) >= 3
+            if word.lower() not in TASK_ACTION_WORDS
         ]
         core = " ".join(core_words) or cleaned
         variants.extend(
@@ -232,6 +303,8 @@ def task_variants(topic: str, location: Optional[str] = None, limit: int = 4) ->
             f"{cleaned} checklist",
         ]
     )
+    path = _graph_path(f"how to complete {cleaned}")
+    variants.extend(str(title) for title in getattr(path, "titles", ()) or ())
     return _dedupe(variants)[: max(1, limit)]
 
 

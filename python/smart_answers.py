@@ -12,6 +12,8 @@ import difflib
 import re
 from typing import Optional
 
+import greetings
+
 
 _FILLER = re.compile(
     r"^(?:ok(?:ay)?|so|and|now|well|yeah|yes|but|also|please|hi|hello|hey|greetings|"
@@ -34,7 +36,7 @@ _TYPOS = (
 )
 
 _GREETING = re.compile(
-    r"^(?:(?:(?:hi|hello|hey|yo|howdy|greetings|namaste)(?:\s+there)?|"
+    r"^(?:(?:(?:hi|hello|hey|yo|howdy|greetings|namaste)(?:\s+(?:there|again))?|"
     r"good\s+(?:morning|afternoon|evening))\b"
     r"(?:\s*[,!.]?\s*(?:how\s+are\s+you|how'?s\s+it\s+going|what'?s\s+up|how\s+do\s+you\s+do))?"
     r"|(?:how\s+are\s+you|how'?s\s+it\s+going|what'?s\s+up|how\s+do\s+you\s+do)\b)"
@@ -70,7 +72,16 @@ _SMALL_TALK = re.compile(
     r"[\s.!?]*$",
     re.I,
 )
+_RETURN = re.compile(
+    r"^(?:(?:i'?m|i\s+am)\s+back(?:\s+again)?|back\s+again)[\s.!?]*$",
+    re.I,
+)
+_NEUTRAL_REPLY = re.compile(
+    r"^(?:ok|okay|k|thanks|thank\s+you|yes|no|sure|cool|nice)[\s.!?]*$",
+    re.I,
+)
 
+# These two strings are only safety fallbacks if greeting.json is unavailable.
 GREETING_ANSWER = (
     "Hi there! Good to see you. How can I help today — a question, a quick chat, or a task "
     "you’d like me to book?"
@@ -238,13 +249,50 @@ def _correct_greeting(text: str) -> str:
 
 
 def greeting_answer(question: str) -> Optional[str]:
-    """Return a warm reply for a greeting, not for 'hi what is X'."""
+    """Return a warm, varied reply for a greeting, not for 'hi what is X'."""
     text = _correct_greeting(question)
+    if _RETURN.fullmatch(text):
+        return greetings.next_reply("welcome_back") or GREETING_ANSWER
     if not _GREETING.fullmatch(text) and not _SMALL_TALK.fullmatch(text):
         return None
     if re.search(r"how\s+are\s+you|how'?s\s+it\s+going|how\s+do\s+you\s+do", text, re.I):
-        return _HOW_ARE_YOU_ANSWER
-    return GREETING_ANSWER
+        return greetings.next_reply("how_are_you") or _HOW_ARE_YOU_ANSWER
+    if _SMALL_TALK.fullmatch(text):
+        return greetings.next_reply("small_talk") or GREETING_ANSWER
+    return greetings.next_reply("greeting") or GREETING_ANSWER
+
+
+def fallback_greeting() -> str:
+    """A friendly reply for an empty prompt, still drawn from the catalog."""
+
+    return greetings.next_reply("greeting") or GREETING_ANSWER
+
+
+def record_greeting_outcome(reply: str, next_message: str) -> bool:
+    """Learn from the user's next turn after a greeting.
+
+    Another greeting means the last reply did not move the conversation on, so
+    its score drops. A real question or task means it worked, so the score rises.
+    Short acknowledgements are neutral. Returns whether a reply was recorded.
+    """
+
+    response_id = greetings.find_response_id(reply)
+    if not response_id:
+        return False
+    value = _correct_greeting(next_message).strip()
+    if not value:
+        return False
+    if (
+        _GREETING.fullmatch(value)
+        or _SMALL_TALK.fullmatch(value)
+        or _RETURN.fullmatch(value)
+    ):
+        greetings.adjust_score(response_id, False)
+        return True
+    if _NEUTRAL_REPLY.fullmatch(value):
+        return True
+    greetings.adjust_score(response_id, True)
+    return True
 
 
 def correct_typos(question: str) -> str:

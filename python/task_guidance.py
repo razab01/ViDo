@@ -311,10 +311,10 @@ def _clean_context(value: Any) -> str:
     kept: List[str] = []
     for sentence in re.split(r"(?<=[.!?])\s+", text):
         sentence = sentence.strip()
-        if not sentence or len(sentence) > 420:
+        if not sentence or len(sentence) > 520:
             continue
         candidate = " ".join([*kept, sentence])
-        if len(candidate) > 420:
+        if len(candidate) > 520:
             break
         kept.append(sentence)
     return " ".join(kept)
@@ -332,11 +332,73 @@ def _content_tokens(value: Any) -> set[str]:
 # document. A film, song or biography with the same title must not become the
 # "how to finish" guidance for a personal task.
 _PROCEDURAL_EVIDENCE = re.compile(
-    r"\b(?:apply|application|approve|authority|checklist|complete|deadline|document|"
-    r"file|form|guideline|inspection|issue[sd]?|law|licen[cs]e|permit|policy|"
-    r"procedure|process|registr(?:ation|ed)?|register|renew(?:al|ed)?|require(?:d|ment|ments)?|"
-    r"review(?:s|ed)?|rule|rules|specification|specifications|step|steps|submit|verify)\b",
+    r"\b(?:agenda|apply|application|approve|authority|checklist|communicat(?:e|ed|es|ing|ion|ions)|"
+    r"complete|deadline|decide|decision|decisions|document|file|form|guideline|inspection|"
+    r"issue[sd]?|law|licen[cs]e|management|minutes|objective|objectives|office|"
+    r"outcome|outcomes|permit|policy|prepar(?:e|ed|ation)|present(?:s|ed|ation)?|procedure|"
+    r"process|registr(?:ation|ed)?|register|renew(?:al|ed)?|require(?:d|s|ment|ments)?|"
+    r"review(?:s|ed)?|rule|rules|schedule|shareholder|shareholders|specification|specifications|"
+    r"stakeholder|stakeholders|step|steps|submit|verify)\b",
     re.I,
+)
+
+
+# Same-name pages about television, film, music, rides or hardware are not
+# procedures. Their titles share task words, but their opening lines identify
+# them as artifacts, so they must never become "how to finish" guidance.
+_NON_TASK_TITLE = re.compile(
+    r"\((?:film|tv|television|episode|song|album|novel|series|"
+    r"microarchitecture|coaster|roller coaster)\)",
+    re.I,
+)
+_NON_TASK_OPENING = re.compile(
+    r"\b(?:is|was)\b[^.]{0,200}\b(?:film|television series|tv series|sitcom|"
+    r"episode|roller coaster|coaster|microarchitecture|cpu|gpu|processor|"
+    r"song|album|novel)\b",
+    re.I,
+)
+
+
+def _is_non_task_article(title: str, extract: str) -> bool:
+    return bool(_NON_TASK_TITLE.search(title) or _NON_TASK_OPENING.search(extract[:320]))
+
+
+# Evidence is turned into short, actionable steps instead of being pasted into
+# chat. Each step is unlocked by wording found in the selected articles, so the
+# advice stays tied to retrieved material rather than invented from memory.
+_EVIDENCE_STEP_RULES = (
+    (
+        re.compile(r"\b(?:require(?:d|ments?)?|rules?|laws?|policy|procedures?)\b", re.I),
+        "Check the requirements that apply before you begin.",
+    ),
+    (
+        re.compile(r"\b(?:document|form|proof|inspection|permit|licen[cs]e)\b", re.I),
+        "Gather the forms, proof and documents you need.",
+    ),
+    (
+        re.compile(r"\bagenda\b", re.I),
+        "Set an agenda with the items you need to cover, in order.",
+    ),
+    (
+        re.compile(r"\b(?:communicat\w*|shareholders?|stakeholders?|investors?)\b", re.I),
+        "Confirm what you need to communicate and the questions to be ready for.",
+    ),
+    (
+        re.compile(r"\b(?:prepar\w*|present\w*)\b", re.I),
+        "Prepare the material you will present or share.",
+    ),
+    (
+        re.compile(r"\breview\w*\b", re.I),
+        "Review the draft and fix anything missing before you finish.",
+    ),
+    (
+        re.compile(r"\bsubmit\b", re.I),
+        "Submit the completed material to the right office or person.",
+    ),
+    (
+        re.compile(r"\b(?:decision|decisions|outcome|outcomes|minutes|follow[- ]?up)\b", re.I),
+        "Record the decisions, follow-ups and next actions before you close.",
+    ),
 )
 
 
@@ -352,16 +414,24 @@ def _context_tokens(task: dict) -> set[str]:
     )
 
 
-def _relevant_context(text: str, topic: str, task: dict, source_title: str = "") -> bool:
+def _relevant_context(
+    text: str,
+    topic: str,
+    task: dict,
+    source_title: str = "",
+    support_terms: Optional[set[str]] = None,
+) -> bool:
     """Keep evidence only when it clearly belongs to this task."""
 
     haystack = f"{source_title} {text}".lower()
+    if _is_non_task_article(source_title, text):
+        return False
     if not _PROCEDURAL_EVIDENCE.search(haystack):
         return False
     # A title match alone is not enough: "Morning Walk" the film must not
     # become guidance for a "Morning walk" errand. Require real task words in
     # the article body and a process/rule cue, allowing simple plurals.
-    tokens = _context_tokens(task)
+    tokens = support_terms if support_terms is not None else _context_tokens(task)
     overlap = {
         token
         for token in tokens
@@ -408,7 +478,7 @@ def _search_topics_for_task(topic: str, location: Optional[str]) -> List[str]:
     cleaned = _clean_text(topic)
     if not cleaned:
         return []
-    return list(query_planner.task_variants(cleaned, location, limit=4))
+    return list(query_planner.task_variants(cleaned, location, limit=6))
 
 
 def _is_strong_guidance(
@@ -439,33 +509,68 @@ def _score_evidence(
     task: dict,
     topic: str,
     location: Optional[str],
+    question: str = "",
+    lookup_topic: str = "",
 ) -> Optional[Tuple[float, str]]:
     """Score one candidate against the task, place and procedural value."""
 
     supported = bool(getattr(evidence, "supported", False))
-    extract = _clean_context(getattr(evidence, "extract", None))
-    if not supported or not extract:
+    raw_extract = _clean_context(getattr(evidence, "extract", None))
+    if not supported or not raw_extract:
         return None
     title = _clean_text(getattr(evidence, "title", None))
-    if not _relevant_context(extract, topic, task, title):
+    support_terms = _context_tokens(task) | _content_tokens(
+        " ".join([topic, lookup_topic, _clean_text(task.get("title"))])
+    )
+    if not _relevant_context(raw_extract, topic, task, title, support_terms):
         return None
-    if not _location_compatible(location, f"{title} {extract}"):
+    if not _location_compatible(location, f"{title} {raw_extract}"):
         return None
 
-    haystack = f"{title} {extract}".lower()
+    # Reframed evidence is what the person sees. Score that text so a long
+    # encyclopedia lead cannot win on words the visible reply will not contain.
+    synthesised = wikipedia.synthesize_extract(
+        question or topic,
+        lookup_topic or title or topic,
+        raw_extract,
+        focus=sorted(support_terms),
+        mode="procedure",
+    ).strip()
+    text = synthesised or raw_extract
+    haystack = f"{title} {text}".lower()
     overlap = sum(
         1
-        for token in _context_tokens(task)
+        for token in support_terms
+        if re.search(rf"\b{re.escape(token)}(?:s|es)?\b", haystack)
+    )
+    # The words before a generic head noun ("investor" in "Investor meeting")
+    # tell two tasks apart. Reward evidence that keeps that modifier instead of
+    # letting a broad "Meeting" article win on its own.
+    title_words = [
+        word
+        for word in re.findall(
+            r"[A-Za-z0-9]+", _clean_text(task.get("title")).lower()
+        )
+        if len(word) >= 4 and word not in _STOP_WORDS
+    ]
+    modifiers = set(title_words[:-1])
+    modifier_hits = sum(
+        1
+        for token in modifiers
         if re.search(rf"\b{re.escape(token)}(?:s|es)?\b", haystack)
     )
     procedural = min(len(_PROCEDURAL_EVIDENCE.findall(haystack)), 4)
     exact = 4 if topic and topic.lower() in haystack else 0
+    specific = 2 if lookup_topic and lookup_topic.lower() in haystack else 0
     placed = 6 if location and wikipedia.location_matches(location, haystack) else 0
-    score = overlap * 3 + procedural * 2 + exact + placed + len(extract) / 1000
-    return score, extract
+    score = (
+        overlap * 3 + modifier_hits * 4 + procedural * 2 + exact + specific
+        + placed + len(text) / 1000
+    )
+    return score, text
 
 
-def _steps_from_task(task: dict) -> List[str]:
+def _steps_from_task(task: dict, include_fallback: bool = True) -> List[str]:
     steps: List[str] = []
 
     def add(value: Any, skip_when_covered: bool = False) -> None:
@@ -489,12 +594,23 @@ def _steps_from_task(task: dict) -> List[str]:
     if description:
         for sentence in re.split(r"(?<=[.!?;])\s+", description):
             add(sentence, skip_when_covered=True)
-    if not steps:
+    if not steps and include_fallback:
         title = _clean_text(task.get("title")) or "this task"
         add(f"Clarify what {title} needs")
         add(f"Work through the main items for {title}")
         add(f"Check the result against the deadline and mark {title} complete")
     return steps[:5]
+
+
+def _steps_from_evidence(candidates: Sequence[Tuple[float, str]]) -> List[str]:
+    """Turn retrieved guidance into short steps, strongest evidence first."""
+
+    corpus = " ".join(text for _, text in candidates[:3]).lower()
+    steps: List[str] = []
+    for pattern, step in _EVIDENCE_STEP_RULES:
+        if pattern.search(corpus) and step not in steps:
+            steps.append(step)
+    return steps[:4]
 
 
 def completion_answer(question: str, task: dict, location: Optional[str] = None) -> str:
@@ -504,31 +620,38 @@ def completion_answer(question: str, task: dict, location: Optional[str] = None)
     if task.get("state") == "completed":
         return f"“{title}” is already marked complete. You can revisit it whenever you want."
 
-    steps = _steps_from_task(task)
-    checklist = " ".join(f"{index}) {step}." for index, step in enumerate(steps, 1))
+    explicit_steps = _steps_from_task(task, include_fallback=False)
     notes = [note for note in list(task.get("checkpointNotes") or []) if note]
     resolved_location = wikipedia.detect_location(question) or wikipedia.resolve_location(location)
 
     # Completion help is dynamic by design. The workspace supplies the task and
     # its checklist, but the rule/procedure wording always comes from a current
-    # encyclopedia lookup. Local concept cards never answer a "how do I finish
-    # this" question, especially once the person has named their location.
+    # multi-search retrieval. Local concept cards never answer a "how do I
+    # finish this" question, especially once the person has named a location.
     topic = _topic_from_task(task)
     evidence_text = ""
+    candidates: List[Tuple[float, str]] = []
     if topic:
-        candidates: List[Tuple[float, str]] = []
         seen: set[Tuple[str, str]] = set()
+        lookup_question = f"{question} {topic} {' '.join(explicit_steps)}".strip()
         for lookup_topic in _search_topics_for_task(topic, resolved_location):
             try:
                 evidence = wikipedia.evidence(
                     lookup_topic,
-                    " ".join(steps),
+                    lookup_question,
                     topic=lookup_topic,
                     location=resolved_location,
                 )
             except Exception:
                 continue
-            scored = _score_evidence(evidence, task, topic, resolved_location)
+            scored = _score_evidence(
+                evidence,
+                task,
+                topic,
+                resolved_location,
+                question=lookup_question,
+                lookup_topic=lookup_topic,
+            )
             if not scored:
                 continue
             score, candidate = scored
@@ -547,11 +670,26 @@ def completion_answer(question: str, task: dict, location: Optional[str] = None)
         if candidates:
             evidence_text = max(candidates, key=lambda item: item[0])[1]
 
+    # Prefer the user's own checklist. When they only gave a short task title,
+    # turn the retrieved evidence into steps instead of repeating the generic
+    # "clarify / work through / check" fallback.
+    steps = explicit_steps or _steps_from_evidence(candidates) or _steps_from_task(task)
+    checklist = " ".join(
+        f"{index}) {_clean_text(step).rstrip(' .;:')}."
+        for index, step in enumerate(steps, 1)
+    )
+
     if evidence_text:
-        lead = f"For {resolved_location}, " if resolved_location else ""
-        parts = [f"{lead}“{title}” is handled as follows: {evidence_text}"]
+        reframed = evidence_text.rstrip(".")
+        reframed = reframed[0].lower() + reframed[1:] if reframed[:1].isupper() else reframed
+        if resolved_location:
+            opening = f"For {resolved_location}, “{title}”: {reframed}."
+        else:
+            opening = f"For “{title}”, {reframed}."
+        parts = [opening]
         if checklist:
-            parts.append(f"Your task checklist: {checklist}")
+            label = "Your task checklist:" if explicit_steps else "Here's the plan:"
+            parts.append(f"{label} {checklist}")
         if notes:
             parts.append(f"You have already noted: {notes[-1]}.")
         return " ".join(parts)

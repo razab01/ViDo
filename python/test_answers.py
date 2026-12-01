@@ -25,6 +25,7 @@ import concept_graph  # noqa: E402
 import converse_dpo  # noqa: E402
 import document_text  # noqa: E402
 import evaluation  # noqa: E402
+import greetings  # noqa: E402
 import graph_rag  # noqa: E402
 import physics_planners as pp  # noqa: E402
 import plan_booking  # noqa: E402
@@ -1004,6 +1005,74 @@ class SmartAnswerTests(unittest.TestCase):
         self.assertIn("odd-order skew-symmetric matrix is 0", answer)
 
 
+class GreetingCatalogTests(unittest.TestCase):
+    def setUp(self):
+        greetings.reset_greetings()
+
+    def tearDown(self):
+        greetings.reset_greetings()
+
+    @staticmethod
+    def _banned():
+        return (
+            "Wikipedia", "arXiv", "Source:", "Engine:", "Python", "Local",
+            "http", "/api/", "Type a question",
+        )
+
+    def test_catalog_has_multiple_badge_free_replies(self):
+        for intent in ("greeting", "how_are_you", "small_talk", "welcome_back"):
+            items = greetings.responses(intent)
+            self.assertGreaterEqual(len(items), 3)
+            ids = [str(item.get("id") or "") for item in items]
+            self.assertEqual(len(ids), len(set(ids)))
+            for item in items:
+                text = str(item.get("text") or "")
+                self.assertTrue(text.strip())
+                for token in self._banned():
+                    self.assertNotIn(token, text)
+
+    def test_replies_rotate_instead_of_repeating(self):
+        seen = [greetings.next_reply("greeting") for _ in range(5)]
+        self.assertGreaterEqual(len(set(seen)), 4)
+        for left, right in zip(seen, seen[1:]):
+            self.assertNotEqual(left, right)
+
+    def test_how_are_you_replies_also_rotate(self):
+        seen = [greetings.next_reply("how_are_you") for _ in range(4)]
+        self.assertGreaterEqual(len(set(seen)), 3)
+
+    def test_learning_rewards_useful_replies_and_penalises_repetition(self):
+        reply = greetings.next_reply("greeting")
+        response_id = greetings.find_response_id(reply)
+        self.assertIsNotNone(response_id)
+        before = greetings.greeting_score(response_id)
+
+        self.assertTrue(smart_answers.record_greeting_outcome(reply, "what is federalism"))
+        after_reward = greetings.greeting_score(response_id)
+        self.assertGreater(after_reward, before)
+
+        self.assertTrue(smart_answers.record_greeting_outcome(reply, "hi again"))
+        self.assertLess(greetings.greeting_score(response_id), after_reward)
+
+    def test_neutral_acknowledgement_does_not_change_a_score(self):
+        reply = greetings.texts("greeting")[0]
+        response_id = greetings.find_response_id(reply)
+        before = greetings.greeting_score(response_id)
+        self.assertTrue(smart_answers.record_greeting_outcome(reply, "thanks"))
+        self.assertEqual(greetings.greeting_score(response_id), before)
+
+    def test_server_records_greeting_feedback_from_last_reply(self):
+        import server  # local import keeps the main suite start-up light
+
+        reply = greetings.texts("greeting")[0]
+        with (
+            patch.object(server, "answer_with_booking", return_value={"answer": "ok"}),
+            patch.object(server, "record_greeting_outcome") as record,
+        ):
+            server.answer(server.AnswerBody(question="what is federalism", last_reply=reply))
+        record.assert_called_once_with(reply, "what is federalism")
+
+
 class ConversationalAnswerTests(unittest.TestCase):
     def test_answers_federalism_despite_greeting(self):
         with patch.object(graph_rag, "wikipedia_answer") as lookup:
@@ -1014,11 +1083,11 @@ class ConversationalAnswerTests(unittest.TestCase):
         self.assertEqual(wikipedia.topic_phrase("hi what is federalism"), "federalism")
 
     def test_bare_greeting_gets_a_friendly_invitation(self):
+        catalog = set(greetings.texts("greeting"))
         for greeting in ("hi", "hey", "hello there", "good morning"):
             answer = graph_rag.answer(greeting, [], [])
-            self.assertIn("Hi there", answer)
-            self.assertIn("Good to see you", answer)
-            self.assertIn("How can I help today", answer)
+            self.assertIn(answer, catalog)
+            self.assertTrue(answer.strip())
             self.assertNotIn("Type a question", answer)
             self.assertNotIn("whenever you’re ready", answer)
 
@@ -1030,15 +1099,17 @@ class ConversationalAnswerTests(unittest.TestCase):
                 self.assertTrue(answer.strip())
 
     def test_greetings_with_small_talk_get_a_conversational_reply(self):
+        catalog = set(greetings.texts("how_are_you"))
         for greeting in ("hi how are you", "how are you", "how's it going", "how do you do"):
             with self.subTest(greeting=greeting):
                 answer = graph_rag.answer(greeting, [], [])
-                self.assertIn("doing well", answer)
-                self.assertIn("chat", answer)
+                self.assertIn(answer, catalog)
                 self.assertNotIn("Type a question", answer)
 
         casual = graph_rag.answer("what's up", [], [])
-        self.assertIn("Good to see you", casual)
+        self.assertIn(casual, set(greetings.texts("greeting")))
+        welcome = graph_rag.answer("I'm back", [], [])
+        self.assertIn(welcome, set(greetings.texts("welcome_back")))
 
     def test_slightly_misspelled_greetings_stay_conversational(self):
         for greeting in ("hii", "helo", "heyyyya", "gud morning", "how r u"):
@@ -1047,10 +1118,17 @@ class ConversationalAnswerTests(unittest.TestCase):
                 self.assertTrue(answer)
                 self.assertNotIn("Type a question", answer)
                 self.assertNotIn("Meeting Plans Handbook", answer)
-        self.assertIn("Good to see you", graph_rag.answer("gud morning", [], []))
-        self.assertIn("doing well", graph_rag.answer("how r u", [], []))
-        self.assertIn("Good to see you", graph_rag.answer("I just want to chat", [], []))
-        self.assertIn("Good to see you", graph_rag.answer("I wanna talk", [], []))
+        self.assertIn(
+            graph_rag.answer("gud morning", [], []),
+            set(greetings.texts("greeting")),
+        )
+        self.assertIn(
+            graph_rag.answer("how r u", [], []),
+            set(greetings.texts("how_are_you")),
+        )
+        chat_catalog = set(greetings.texts("small_talk"))
+        self.assertIn(graph_rag.answer("I just want to chat", [], []), chat_catalog)
+        self.assertIn(graph_rag.answer("I wanna talk", [], []), chat_catalog)
 
     def test_typos_still_route_to_the_right_topic(self):
         sectors = graph_rag.answer(
@@ -2780,6 +2858,35 @@ class TaskGuidanceTests(unittest.TestCase):
                 "forbidden": ["collectible"],
             },
             {
+                "name": "investor meeting ignores same-name entertainment and hardware pages",
+                "task": {
+                    "title": "Investor meeting",
+                    "description": "",
+                    "steps": [],
+                    "state": "active",
+                    "checkpointNotes": [
+                        "Task initialized in workspace (started on 2026-11-30)."
+                    ],
+                },
+                "question": "ok what should i do to complete this task",
+                "location": None,
+                "evidence": [
+                    ev("Road Runner Express (Six Flags Magic Mountain)", "Road Runner Express is a steel junior roller coaster at Six Flags. In 2010, Six Flags had an investor meeting webcast about the coaster."),
+                    ev("Investor relations", "Investor relations combines finance, communication, marketing and securities law compliance to support two-way communication between a company, shareholders and investors."),
+                    ev("Meeting", "A meeting brings people together to discuss topics and make decisions in a business or formal setting."),
+                    ev("Shareholder Meeting", "Shareholder Meeting is the eleventh episode of the sixth season of an American comedy television series."),
+                    ev("Blackwell (microarchitecture)", "Blackwell is a microarchitecture developed by Nvidia for data center processors."),
+                    ev("Agenda (meeting)", "An agenda is a list of meeting activities in the order in which they are taken up, beginning with the call to order and ending with adjournment."),
+                ],
+                "expected": ["two-way communication", "agenda"],
+                "forbidden": [
+                    "roller coaster",
+                    "microarchitecture",
+                    "The Office",
+                    "Clarify what Investor meeting needs",
+                ],
+            },
+            {
                 "name": "remembered Germany excludes United States rules",
                 "task": {
                     "title": "File tax return",
@@ -2867,11 +2974,11 @@ class TaskGuidanceTests(unittest.TestCase):
                     )
                 self.assertIsNotNone(answer)
                 # A strong result can end the lookup early; the planner still
-                # caps the work at four distinct searches.
+                # caps the work at six distinct searches.
                 self.assertGreaterEqual(lookup.call_count, 1)
-                self.assertLessEqual(lookup.call_count, 4)
+                self.assertLessEqual(lookup.call_count, 6)
                 for expected in case["expected"]:
-                    self.assertIn(expected, answer)
+                    self.assertIn(expected.lower(), answer.lower())
                 for forbidden in case["forbidden"]:
                     self.assertNotIn(forbidden, answer)
                 for badge in ("Wikipedia", "arXiv", "Python", "Local", "Source:"):

@@ -104,6 +104,16 @@ CONTEXT_DEPENDENT = re.compile(
     r"^(?:from then|in the sense|the term|this|that|these|those|such|also|however)\b",
     re.I,
 )
+_IMPERATIVE_GERUNDS = {
+    "add": "adding", "apply": "applying", "attach": "attaching", "book": "booking",
+    "check": "checking", "close": "closing", "collect": "collecting", "complete": "completing",
+    "confirm": "confirming", "ensure": "ensuring", "file": "filing", "finish": "finishing",
+    "follow": "following", "gather": "gathering", "keep": "keeping", "make": "making",
+    "mark": "marking", "prepare": "preparing", "record": "recording", "register": "registering",
+    "renew": "renewing", "review": "reviewing", "send": "sending", "set": "setting",
+    "start": "starting", "submit": "submitting", "use": "using", "verify": "verifying",
+    "write": "writing",
+}
 
 _TOKENIZER = None
 _TOKENIZER_TRIED = False
@@ -542,6 +552,10 @@ def _sentence_score(sentence: str, query_tokens: set[str], focus_tokens: set[str
         score += 2.0
     if CONTEXT_DEPENDENT.match(sentence):
         score -= 4.0
+    if re.search(r"\b(?:may also be called|also known as|also functions)\b", sentence, re.I):
+        # An alias or "also functions" aside is weaker than the definition that
+        # explains what the concept is and what it is used for.
+        score -= 5.0
     if len(sentence) > 320:
         score -= 2.0
     return score
@@ -554,6 +568,13 @@ def _reframe_sentence(sentence: str, prefix: str = "The key point is that ") -> 
     value = re.sub(r"^(?:A|An|The)\s+", "", value).strip()
     if not value:
         return ""
+    first = re.match(r"([A-Za-z]+)\b", value)
+    if first and first.group(1).lower() in _IMPERATIVE_GERUNDS:
+        verb = first.group(1)
+        gerund = _IMPERATIVE_GERUNDS[verb.lower()]
+        value = gerund + value[len(verb):]
+        action_prefix = "Start by " if prefix.startswith("The key point") else "Then "
+        return action_prefix + value
     value = value[0].lower() + value[1:]
     return prefix + value
 
@@ -581,17 +602,29 @@ def _synthesize_extract(
     )
 
     if len(sentences) >= 3:
-        # Prefer a sentence beyond the encyclopedia opening, then support it
-        # with the strongest other sentence. Opening lines alone read like a
-        # pasted article and rarely answer the actual question.
-        lead = next(
-            (
-                index
-                for index in ranked
-                if index >= 2 and not CONTEXT_DEPENDENT.match(sentences[index])
-            ),
-            ranked[0],
-        )
+        # Concept answers prefer a sentence beyond the encyclopedia opening so
+        # the reply does not read like a pasted lead. Procedure answers instead
+        # keep the strongest defining sentence: for "agenda", the useful line is
+        # the one that says what belongs in it and in what order. Both are
+        # reframed before they are shown.
+        if mode == "procedure":
+            lead = next(
+                (
+                    index
+                    for index in ranked
+                    if not CONTEXT_DEPENDENT.match(sentences[index])
+                ),
+                ranked[0],
+            )
+        else:
+            lead = next(
+                (
+                    index
+                    for index in ranked
+                    if index >= 2 and not CONTEXT_DEPENDENT.match(sentences[index])
+                ),
+                ranked[0],
+            )
         support = next((index for index in ranked if index != lead), None)
         chosen = [lead] + ([support] if support is not None else [])
     else:
@@ -609,6 +642,26 @@ def _synthesize_extract(
         prefix = f"The connection runs through {route}. "
 
     return _trim(f"{prefix}{' '.join(part for part in parts if part)}".strip())
+
+
+def synthesize_extract(
+    question: str,
+    topic: str,
+    extract: str,
+    focus: Sequence[str] = (),
+    mode: str = "procedure",
+    path_titles: Sequence[str] = (),
+) -> str:
+    """Public, badge-free reframing used by task guidance and answer routes."""
+
+    return _synthesize_extract(
+        question,
+        topic,
+        extract,
+        focus=focus,
+        mode=mode,
+        path_titles=path_titles,
+    )
 
 
 def _best_extract(
@@ -862,5 +915,6 @@ __all__ = [
     "location_matches",
     "resolve_location",
     "strip_leading_fillers",
+    "synthesize_extract",
     "topic_phrase",
 ]

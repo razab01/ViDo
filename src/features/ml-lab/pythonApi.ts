@@ -245,6 +245,8 @@ export interface PythonAnswerInput {
   tasks?: PythonTaskInput[];
   /** Location stated earlier in the thread, used for local rules and law lookup. */
   location?: string;
+  /** Previous assistant reply, used only to learn which greeting wording worked. */
+  last_reply?: string;
 }
 
 interface PythonAnswerResponse {

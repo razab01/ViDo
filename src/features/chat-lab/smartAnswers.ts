@@ -5,6 +5,14 @@
  * intelligent even when the Python service is unavailable.
  */
 
+import {
+  adjustGreetingScore,
+  findGreetingResponseId,
+  nextGreetingReply,
+} from './greetings';
+
+export { resetGreetingLearning } from './greetings';
+
 const FILLER_PREFIX =
   /^(?:ok(?:ay)?|so|and|now|well|yeah|yes|but|also|please|hi|hello|hey|greetings|good\s+(?:morning|afternoon|evening))\b[\s,.!]*/i;
 const LEAD_IN = /^(?:tell me about|what about|what is|what are|what's|who is|describe|explain)\s+/i;
@@ -19,9 +27,13 @@ const COMMON_TYPOS: Array<[RegExp, string]> = [
 ];
 
 const GREETING =
-  /^(?:(?:(?:hi|hello|hey|yo|howdy|greetings|namaste)(?:\s+there)?|good\s+(?:morning|afternoon|evening))\b(?:\s*[,!.]?\s*(?:how\s+are\s+you|how'?s\s+it\s+going|what'?s\s+up|how\s+do\s+you\s+do))?|(?:how\s+are\s+you|how'?s\s+it\s+going|what'?s\s+up|how\s+do\s+you\s+do)\b)[\s.!?]*$/i;
+  /^(?:(?:(?:hi|hello|hey|yo|howdy|greetings|namaste)(?:\s+(?:there|again))?|good\s+(?:morning|afternoon|evening))\b(?:\s*[,!.]?\s*(?:how\s+are\s+you|how'?s\s+it\s+going|what'?s\s+up|how\s+do\s+you\s+do))?|(?:how\s+are\s+you|how'?s\s+it\s+going|what'?s\s+up|how\s+do\s+you\s+do)\b)[\s.!?]*$/i;
 const SMALL_TALK =
   /^(?:i\s+(?:just\s+)?(?:want|wanna|wanted|would\s+like)(?:\s+to)?\s+(?:chat|talk)|(?:let'?s|lets)\s+(?:chat|talk)|can\s+we\s+(?:chat|talk)|i\s+feel\s+like\s+(?:chatting|talking)|chat\s+with\s+me)[\s.!?]*$/i;
+const RETURN =
+  /^(?:(?:i'?m|i\s+am)\s+back(?:\s+again)?|back\s+again)[\s.!?]*$/i;
+const NEUTRAL_REPLY =
+  /^(?:ok|okay|k|thanks|thank\s+you|yes|no|sure|cool|nice)[\s.!?]*$/i;
 
 /** Mirror the Python greeting map so offline chat is polite about small slips. */
 const GREETING_TYPOS: Array<[RegExp, string]> = [
@@ -101,14 +113,6 @@ const WHO_ARE_YOU =
   'an attachment you share. I can also create tasks with dates and flowcharts and show them ' +
   'inside the chat.';
 
-const GREETING_ANSWER =
-  'Hi there! Good to see you. How can I help today — a question, a quick chat, or a task ' +
-  'you’d like me to book?';
-
-const HOW_ARE_YOU_ANSWER =
-  'I’m doing well, thanks for asking! I’m here for a chat or to help you book a task. ' +
-  'Ask me anything, or attach a plan and say `book this plan`.';
-
 const A_STAR =
   'A* (A-star) is a pathfinding algorithm. At each step it chooses the node with the smallest ' +
   'f(n) = g(n) + h(n): g(n) is the cost already paid to reach the node, and h(n) is an estimated ' +
@@ -181,13 +185,31 @@ const normalize = (raw: string): string => {
   return value.replace(/^[.!\?]+|[.!\?]+$/g, '');
 };
 
-/** Return a warm reply for a bare greeting, not for "hi what is X". */
+/** Return a warm, varied reply for a greeting, not for "hi what is X". */
 export function greetingAnswer(question: string): string | null {
   const text = correctGreeting(question);
+  if (RETURN.test(text)) return nextGreetingReply('welcome_back');
   if (!GREETING.test(text) && !SMALL_TALK.test(text)) return null;
-  return /how\s+are\s+you|how'?s\s+it\s+going|how\s+do\s+you\s+do/i.test(text)
-    ? HOW_ARE_YOU_ANSWER
-    : GREETING_ANSWER;
+  if (/how\s+are\s+you|how'?s\s+it\s+going|how\s+do\s+you\s+do/i.test(text)) {
+    return nextGreetingReply('how_are_you');
+  }
+  if (SMALL_TALK.test(text)) return nextGreetingReply('small_talk');
+  return nextGreetingReply('greeting');
+}
+
+/** Learn from the user's next turn after a greeting reply was shown. */
+export function recordGreetingOutcome(reply: string, nextMessage: string): boolean {
+  const responseId = findGreetingResponseId(reply);
+  if (!responseId) return false;
+  const value = correctGreeting(nextMessage).trim();
+  if (!value) return false;
+  if (GREETING.test(value) || SMALL_TALK.test(value) || RETURN.test(value)) {
+    adjustGreetingScore(responseId, false);
+    return true;
+  }
+  if (NEUTRAL_REPLY.test(value)) return true;
+  adjustGreetingScore(responseId, true);
+  return true;
 }
 
 /** Return a direct answer for a known conversational shape, else null. */

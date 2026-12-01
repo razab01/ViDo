@@ -25,6 +25,7 @@ import ml
 from document_text import DocumentError, extract_text
 from graph_rag import answer_with_booking
 from ml import RunBundle
+from smart_answers import record_greeting_outcome
 
 
 app = FastAPI(title="ViDo Python ML", version="1.0.0")
@@ -66,6 +67,7 @@ class AnswerBody(BaseModel):
     booking: Optional[dict] = None
     tasks: list = []
     location: str = ""
+    last_reply: str = ""
 
 
 class DocumentBody(BaseModel):
@@ -220,6 +222,8 @@ def predict(body: PredictBody):
 @app.post("/api/python/answer")
 def answer(body: AnswerBody):
     try:
+        if body.last_reply:
+            record_greeting_outcome(body.last_reply, body.question)
         return answer_with_booking(
             body.question,
             body.rows,

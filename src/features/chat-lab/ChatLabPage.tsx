@@ -45,6 +45,7 @@ import {
   subscribeActiveResult,
 } from '../ml-lab/mlStore';
 import { answerLocally, resolveQuestion, type ChatTurn } from './chatBrain';
+import { recordGreetingOutcome } from './smartAnswers';
 import {
   applyOfflineFlowchartReply,
   bookingConfirmation,
@@ -292,6 +293,13 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
   const ask = async (raw: string) => {
     const question = raw.trim();
     if (!question || busy) return;
+    // The turn after a greeting tells us whether that wording moved the chat
+    // forward. Feed that signal to the shared greeting selector before the new
+    // message is added, so the same reply is not immediately chosen again.
+    const previousAssistantReply = [...messages]
+      .reverse()
+      .find((item) => item.role === 'assistant' && !item.pending)?.text;
+    if (previousAssistantReply) recordGreetingOutcome(previousAssistantReply, question);
     const attachedDocument = pendingDocument;
     setPendingDocument(null);
 
@@ -561,6 +569,7 @@ export const ChatLabPage: React.FC<ChatLabPageProps> = ({
               booking: currentThread.booking ?? null,
               tasks: taskContext,
               ...(userLocation ? { location: userLocation } : {}),
+              ...(previousAssistantReply ? { last_reply: previousAssistantReply } : {}),
             },
             (result) => {
               pythonResultRef.current = result;

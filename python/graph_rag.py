@@ -21,7 +21,7 @@ import subject_advanced
 import task_guidance
 from arxiv import answer as arxiv_answer
 from smart_answers import answer as smart_answer
-from smart_answers import GREETING_ANSWER, correct_typos, greeting_answer
+from smart_answers import correct_typos, fallback_greeting, greeting_answer
 from subject_advanced import is_advanced_request
 from subject_rag import answer as subject_answer
 from subject_rag import classify as classify_subject
@@ -557,7 +557,7 @@ def answer(
     # once here so routing, Wikipedia lookup and graph retrieval all agree.
     question = correct_typos(strip_leading_fillers(raw_question))
     if not question:
-        return GREETING_ANSWER
+        return fallback_greeting()
 
     # The workspace task records are first-class chat context. Status reads and
     # "how do I finish this" guidance must beat dataset and encyclopedia routes.
@@ -820,7 +820,7 @@ def answer_question_file(path: Optional[str] = None) -> str:
         candidate = line.strip()
         if candidate and not candidate.startswith("#"):
             return answer(candidate, [], [])
-    return GREETING_ANSWER
+    return fallback_greeting()
 
 
 def answer_with_booking(

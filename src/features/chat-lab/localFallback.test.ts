@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { localFallbackAnswer, normalizeQuestion } from './localFallback';
+import { greetingTexts } from './greetings';
+import { resetGreetingLearning } from './smartAnswers';
 
 describe('localFallbackAnswer', () => {
   it('evaluates basic arithmetic safely', () => {
@@ -126,7 +128,8 @@ describe('localFallbackAnswer', () => {
   });
 
   it('greets warmly and recovers from common typos offline', () => {
-    expect(localFallbackAnswer('hi')).toContain('How can I help today');
+    resetGreetingLearning();
+    expect(greetingTexts('greeting')).toContain(localFallbackAnswer('hi') ?? '');
     expect(normalizeQuestion('hi')).toBe('hi');
     expect(normalizeQuestion('hi what is federalism')).toBe('what is federalism');
     for (const greeting of [
@@ -136,12 +139,15 @@ describe('localFallbackAnswer', () => {
       'helo',
       'gud morning',
     ]) {
-      const answer = localFallbackAnswer(greeting);
-      expect(answer).toContain('Good to see you');
-      expect(answer).toContain('How can I help today');
+      const answer = localFallbackAnswer(greeting) ?? '';
+      expect(greetingTexts('greeting')).toContain(answer);
+      expect(answer.trim().length).toBeGreaterThan(0);
     }
-    expect(localFallbackAnswer('how r u')).toContain('doing well');
-    expect(localFallbackAnswer('I just want to chat')).toContain('Good to see you');
+    expect(greetingTexts('how_are_you')).toContain(localFallbackAnswer('how r u') ?? '');
+    expect(greetingTexts('small_talk')).toContain(
+      localFallbackAnswer('I just want to chat') ?? ''
+    );
+    resetGreetingLearning();
 
     const sectors = localFallbackAnswer(
       'what is primary and secondry and teritiary sector?'

@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "description": "Conversational greeting responses. Each reply is chosen dynamically; the selector rotates replies and nudges weights from the user's next turn.",
+  "learning": {
+    "reward": 0.25,
+    "penalty": 0.35,
+    "minScore": 0.35,
+    "maxScore": 3,
+    "recentPenalty": 0.08
+  },
+  "intents": {
+    "greeting": {
+      "description": "Bare hellos, good morning/afternoon/evening, and their common typos.",
+      "responses": [
+        {
+          "id": "greeting-warm",
+          "text": "Hi there! Good to see you. How can I help today — a question, a quick chat, or a task you’d like me to book?",
+          "weight": 2
+        },
+        {
+          "id": "greeting-brief",
+          "text": "Hey! Great to see you. What’s on your mind — a question, a chat, or something to get done?",
+          "weight": 1.6
+        },
+        {
+          "id": "greeting-ready",
+          "text": "Hello! I’m here and ready. Ask me anything, or tell me what you’d like me to take care of.",
+          "weight": 1.4
+        },
+        {
+          "id": "greeting-task",
+          "text": "Hi! Nice to have you here. Want to ask a question, work through a task, or just chat?",
+          "weight": 1.3
+        },
+        {
+          "id": "greeting-again",
+          "text": "Hey there! Good to see you. What can I help you with today?",
+          "weight": 1.2
+        },
+        {
+          "id": "greeting-simple",
+          "text": "Hello there! Let’s get started — what would you like me to help with?",
+          "weight": 1.1
+        }
+      ]
+    },
+    "how_are_you": {
+      "description": "How are you, how is it going, what is up, and their common typos.",
+      "responses": [
+        {
+          "id": "well-classic",
+          "text": "I’m doing well, thanks for asking! I’m here for a chat or to help you book a task. Ask me anything, or attach a plan and ask me to book it.",
+          "weight": 2
+        },
+        {
+          "id": "well-ready",
+          "text": "I’m doing well, thanks! Ready to chat, answer a question, or help with a task whenever you are.",
+          "weight": 1.6
+        },
+        {
+          "id": "well-brief",
+          "text": "Doing well, thanks for asking! What can I help you with today?",
+          "weight": 1.5
+        },
+        {
+          "id": "well-task",
+          "text": "I’m doing well. Want to talk something through, or shall we get a task sorted?",
+          "weight": 1.3
+        },
+        {
+          "id": "well-casual",
+          "text": "All good here, thanks! I can answer a question, help plan a task, or just keep you company.",
+          "weight": 1.2
+        }
+      ]
+    },
+    "small_talk": {
+      "description": "The user only wants to chat for a moment.",
+      "responses": [
+        {
+          "id": "chat-open",
+          "text": "Good to see you! I’m up for a chat. What’s on your mind?",
+          "weight": 1.8
+        },
+        {
+          "id": "chat-listen",
+          "text": "I’d like that. What’s been going on?",
+          "weight": 1.4
+        },
+        {
+          "id": "chat-simple",
+          "text": "Sure — I’m here. What would you like to talk about?",
+          "weight": 1.3
+        },
+        {
+          "id": "chat-news",
+          "text": "Always up for a chat. What’s new with you?",
+          "weight": 1.2
+        }
+      ]
+    },
+    "welcome_back": {
+      "description": "The user announces that they are back.",
+      "responses": [
+        {
+          "id": "back-warm",
+          "text": "Welcome back! Good to see you again. What should we work on?",
+          "weight": 1.8
+        },
+        {
+          "id": "back-brief",
+          "text": "Good to have you back. What can I help with now?",
+          "weight": 1.4
+        },
+        {
+          "id": "back-ready",
+          "text": "Welcome back — I’m ready when you are. Want to continue a task or ask something new?",
+          "weight": 1.2
+        }
+      ]
+    }
+  }
+}
