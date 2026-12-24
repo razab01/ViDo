@@ -1,6 +1,23 @@
 export type AgentId = 'aarav' | 'ananya';
 export type EnglishLocale = 'en-IN' | 'en-US' | 'en-GB';
 
+export function loadPreferredAgentId(storageKey: string): AgentId {
+  try {
+    const saved = localStorage.getItem(storageKey);
+    return saved === 'ananya' ? 'ananya' : 'aarav';
+  } catch {
+    return 'aarav';
+  }
+}
+
+export function savePreferredAgentId(storageKey: string, agentId: AgentId): void {
+  try {
+    localStorage.setItem(storageKey, agentId);
+  } catch {
+    // Keep in-memory state if storage is unavailable.
+  }
+}
+
 export interface EnglishLocaleOption {
   code: EnglishLocale;
   label: string;

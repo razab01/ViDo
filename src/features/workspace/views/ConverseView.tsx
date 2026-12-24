@@ -2,10 +2,10 @@
 import {
   CalendarClock,
   Check,
+  ChevronDown,
   FileText,
+  MessageSquare,
   Mic,
-  Pause,
-  Play,
   Send,
   Sparkles,
   Square,
@@ -33,17 +33,11 @@ import {
   type UploadedTaskItem,
 } from './converseFileHelper';
 import {
-  AUDIO_RECORDING_BITRATE,
   ENGLISH_LOCALE_OPTIONS,
-  MAX_VOICE_NOTE_SECONDS,
-  MIN_VOICE_NOTE_MS,
   VOICE_AGENTS,
-  formatClipDuration,
   formatForSpeech,
-  getAudioRecordingErrorMessage,
   getDefaultEnglishLocale,
   getSpeechRecognitionHint,
-  getSupportedAudioMimeType,
   mergeTranscriptOverlap,
   pickVoice,
   refineEnglishTranscript,
@@ -56,7 +50,6 @@ import {
   type VoiceAgent,
   type WindowWithSpeech,
 } from './converseSpeech';
-import { ConverseVoiceNotePlayer } from './ConverseVoiceNotePlayer';
 import './ConverseView.css';
 
 type Role = 'user' | 'assistant';
@@ -67,10 +60,6 @@ interface ChatMessage {
   sender: string;
   liveTaskList?: boolean;
   text: string;
-  audioUrl?: string;
-  audioDurationSec?: number;
-  audioMimeType?: string;
-  audioRemoved?: boolean;
   quickReplies?: string[];
   createdAt: string;
 }
@@ -83,9 +72,9 @@ export interface ConverseViewProps {
   calendarEvents?: CalendarEvent[];
   onCreateTask: (task: SampleTask) => Promise<void>;
   isPreview?: boolean;
+  selectedAgentId?: AgentId;
+  onSelectAgent?: (agentId: AgentId) => void;
 }
-
-const IDLE_BARS = [20, 26, 22, 28, 22, 26, 20];
 
 const SUGGESTIONS = [
   'What tasks do I have tomorrow?',
@@ -131,6 +120,22 @@ function formatReadableList(tasks: SampleTask[], choice: 'active' | 'completed' 
   ].join('\n');
 }
 
+function readSpeechResults(event: SpeechRecognitionEventLike): { finals: string; interims: string } {
+  let finals = '';
+  let interims = '';
+  for (let i = 0; i < event.results.length; i += 1) {
+    const res = event.results[i];
+    const piece = res?.[0]?.transcript || '';
+    if (!piece) continue;
+    if (res?.isFinal) finals += `${piece} `;
+    else interims += `${piece} `;
+  }
+  return {
+    finals: normalizeSpace(finals),
+    interims: normalizeSpace(interims),
+  };
+}
+
 export const ConverseView: React.FC<ConverseViewProps> = ({
   tasks,
   dashboardTasks = tasks,
@@ -139,6 +144,8 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
   onToggleTask,
   onCreateTask,
   isPreview = false,
+  selectedAgentId,
+  onSelectAgent,
 }) => {
   const todayStr = getTodayDateString();
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -155,8 +162,16 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [voiceMode, setVoiceMode] = useState(false);
-  const [agentId, setAgentId] = useState<AgentId>('aarav');
+  const [dictating, setDictating] = useState(false);
+  const [dictationWarning, setDictationWarning] = useState<string | null>(null);
+  const [internalAgentId, setInternalAgentId] = useState<AgentId>(selectedAgentId ?? 'aarav');
+  const agentId = selectedAgentId ?? internalAgentId;
+  const setAgentId = (nextId: AgentId) => {
+    setInternalAgentId(nextId);
+    onSelectAgent?.(nextId);
+  };
   const [englishLocale, setEnglishLocale] = useState<EnglishLocale>(() => getDefaultEnglishLocale());
+  const [companionMenuOpen, setCompanionMenuOpen] = useState(false);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [uploadedFile, setUploadedFile] = useState<UploadedFileInfo | null>(null);
   const [dialogState, setDialogState] = useState<DialogState>(EMPTY_DIALOG_STATE);
@@ -165,16 +180,11 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
   const [choosingScope, setChoosingScope] = useState(false);
   const [lastShownTasks, setLastShownTasks] = useState<SampleTask[] | null>(null);
 
-  // Voice-note state
-  const [noteRecording, setNoteRecording] = useState(false);
-  const [notePaused, setNotePaused] = useState(false);
-  const [noteProcessing, setNoteProcessing] = useState(false);
-  const [noteSeconds, setNoteSeconds] = useState(0);
-  const [noteLiveText, setNoteLiveText] = useState('');
-  const [noteBars, setNoteBars] = useState<number[]>(IDLE_BARS);
-  const [noteWarning, setNoteWarning] = useState<string | null>(null);
-
   const listRef = useRef<HTMLDivElement>(null);
+  const companionMenuRef = useRef<HTMLDivElement>(null);
+  const savingRef = useRef(false);
+
+  // Live voice companion refs
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const voiceCommittedRef = useRef('');
   const voiceFinalRef = useRef('');
@@ -187,46 +197,17 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
   const speakingNowRef = useRef(false);
   const speechTokenRef = useRef(0);
   const startVoiceRef = useRef<() => void>(() => {});
-  const savingRef = useRef(false);
 
-  // Voice-note refs
-  const noteRecorderRef = useRef<MediaRecorder | null>(null);
-  const noteStreamRef = useRef<MediaStream | null>(null);
-  const noteChunksRef = useRef<Blob[]>([]);
-  const noteRecogRef = useRef<SpeechRecognitionLike | null>(null);
-  const noteRecordingActiveRef = useRef(false);
-  const notePausedRef = useRef(false);
-  const noteRestartTimerRef = useRef<number | null>(null);
-  const noteCommittedTextRef = useRef('');
-  const noteFinalTextRef = useRef('');
-  const noteInterimTextRef = useRef('');
-  const noteBestTranscriptRef = useRef('');
-  const noteGotSpeechResultRef = useRef(false);
-  const noteRecErrorRef = useRef<string | null>(null);
-  const noteRecStartedRef = useRef(false);
-  const noteSpeechWarningShownRef = useRef(false);
-  const noteWaitTimerRef = useRef<number | null>(null);
-  const noteTimerRef = useRef<number | null>(null);
-  const noteElapsedMsRef = useRef(0);
-  const noteSegmentStartRef = useRef(0);
-  const noteCancelledRef = useRef(false);
-  const noteUrlsRef = useRef<Set<string>>(new Set());
-  const noteAudioCtxRef = useRef<AudioContext | null>(null);
-  const noteRafRef = useRef<number | null>(null);
-  const noteLastSoundAtRef = useRef(0);
-  const noteHeardAnySoundRef = useRef(false);
-  const noteLastMeterPaintRef = useRef(0);
-  const noteWarningShownRef = useRef(false);
-  const notePreferredMimeRef = useRef<string | undefined>(undefined);
-  const stopVoiceNoteRef = useRef<() => void>(() => {});
+  // Direct voice-to-text dictation refs (no MediaRecorder, no mic contention)
+  const dictationRecogRef = useRef<SpeechRecognitionLike | null>(null);
+  const dictationActiveRef = useRef(false);
+  const dictationBaseInputRef = useRef('');
+  const dictationCommittedRef = useRef('');
+  const dictationFinalRef = useRef('');
+  const dictationInterimRef = useRef('');
+  const dictationRestartTimerRef = useRef<number | null>(null);
 
-  const suppressNextSpeakRef = useRef(false);
-  const answerRef = useRef<
-    (
-      text: string,
-      userMessageMeta?: { audioUrl?: string; audioDurationSec?: number; audioMimeType?: string; silentReply?: boolean },
-    ) => void
-  >(() => {});
+  const answerRef = useRef<(text: string) => void>(() => {});
   const agentRef = useRef<VoiceAgent>(VOICE_AGENTS[0]);
   const localeRef = useRef<EnglishLocale>(englishLocale);
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
@@ -274,45 +255,18 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
     }
   };
 
+  const clearDictationRestartTimer = () => {
+    if (dictationRestartTimerRef.current !== null) {
+      window.clearTimeout(dictationRestartTimerRef.current);
+      dictationRestartTimerRef.current = null;
+    }
+  };
+
   const clearGreetingTimer = () => {
     if (greetingTimerRef.current !== null) {
       window.clearTimeout(greetingTimerRef.current);
       greetingTimerRef.current = null;
     }
-  };
-
-  const clearNoteTimer = () => {
-    if (noteTimerRef.current !== null) {
-      window.clearInterval(noteTimerRef.current);
-      noteTimerRef.current = null;
-    }
-  };
-
-  const clearNoteRestartTimer = () => {
-    if (noteRestartTimerRef.current !== null) {
-      window.clearTimeout(noteRestartTimerRef.current);
-      noteRestartTimerRef.current = null;
-    }
-  };
-
-  const clearNoteWaitTimer = () => {
-    if (noteWaitTimerRef.current !== null) {
-      window.clearTimeout(noteWaitTimerRef.current);
-      noteWaitTimerRef.current = null;
-    }
-  };
-
-  const stopAudioMeter = () => {
-    if (noteRafRef.current !== null) {
-      cancelAnimationFrame(noteRafRef.current);
-      noteRafRef.current = null;
-    }
-    const ctx = noteAudioCtxRef.current;
-    noteAudioCtxRef.current = null;
-    if (ctx && ctx.state !== 'closed') {
-      void ctx.close().catch(() => undefined);
-    }
-    setNoteBars(IDLE_BARS);
   };
 
   const stopRecognition = () => {
@@ -329,33 +283,41 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
     return normalizeSpace(mergeTranscriptOverlap(withFinal, voiceInterimRef.current));
   };
 
-  const getCombinedNoteTranscript = () => {
-    const withFinal = mergeTranscriptOverlap(noteCommittedTextRef.current, noteFinalTextRef.current);
-    return normalizeSpace(mergeTranscriptOverlap(withFinal, noteInterimTextRef.current));
+  const getCombinedDictationTranscript = () => {
+    const withFinal = mergeTranscriptOverlap(dictationCommittedRef.current, dictationFinalRef.current);
+    return normalizeSpace(mergeTranscriptOverlap(withFinal, dictationInterimRef.current));
   };
 
-  const releaseNoteStream = () => {
-    noteStreamRef.current?.getTracks().forEach((track) => track.stop());
-    noteStreamRef.current = null;
+  const buildDictationInputValue = () => {
+    const spoken = refineEnglishTranscript(getCombinedDictationTranscript());
+    const base = dictationBaseInputRef.current.trim();
+    if (!spoken) return dictationBaseInputRef.current;
+    return base ? `${base} ${spoken}` : spoken;
   };
 
-  const stopNoteRecognition = () => {
-    clearNoteRestartTimer();
-    noteRecordingActiveRef.current = false;
-    try {
-      noteRecogRef.current?.stop();
-    } catch {
-      // Ignore stop errors.
+  const stopDictation = () => {
+    dictationActiveRef.current = false;
+    clearDictationRestartTimer();
+    const rec = dictationRecogRef.current;
+    dictationRecogRef.current = null;
+    if (rec) {
+      try {
+        rec.stop();
+      } catch {
+        // Ignore stop errors when recognition already ended.
+      }
     }
+    setDictating(false);
+    setDictationWarning(null);
   };
 
-  const discardNoteUrl = (url: string) => {
-    try {
-      URL.revokeObjectURL(url);
-    } catch {
-      // Ignore revoke errors.
-    }
-    noteUrlsRef.current.delete(url);
+  const cancelDictation = () => {
+    const original = dictationBaseInputRef.current;
+    stopDictation();
+    dictationCommittedRef.current = '';
+    dictationFinalRef.current = '';
+    dictationInterimRef.current = '';
+    setInput(original);
   };
 
   useEffect(
@@ -364,35 +326,16 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
       speechTokenRef.current += 1;
       clearVoiceTimer();
       clearVoiceRestartTimer();
+      clearDictationRestartTimer();
       clearGreetingTimer();
       if (speechFallbackRef.current !== null) window.clearTimeout(speechFallbackRef.current);
       stopRecognition();
-      clearNoteTimer();
-      clearNoteRestartTimer();
-      clearNoteWaitTimer();
-      stopAudioMeter();
+      dictationActiveRef.current = false;
       try {
-        noteRecogRef.current?.stop();
+        dictationRecogRef.current?.stop();
       } catch {
         // Ignore cleanup errors.
       }
-      try {
-        noteCancelledRef.current = true;
-        if (noteRecorderRef.current && noteRecorderRef.current.state !== 'inactive') {
-          noteRecorderRef.current.stop();
-        }
-      } catch {
-        // Ignore cleanup errors.
-      }
-      releaseNoteStream();
-      for (const url of noteUrlsRef.current) {
-        try {
-          URL.revokeObjectURL(url);
-        } catch {
-          // Ignore revoke errors.
-        }
-      }
-      noteUrlsRef.current.clear();
       try {
         window.speechSynthesis?.cancel();
       } catch {
@@ -402,11 +345,37 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
     [],
   );
 
+  useEffect(() => {
+    if (!dictating) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cancelDictation();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  useEffect(() => {
+    if (!companionMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (companionMenuRef.current && !companionMenuRef.current.contains(event.target as Node)) {
+        setCompanionMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setCompanionMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [companionMenuOpen]);
+
   const speakText = (text: string) => {
-    if (suppressNextSpeakRef.current) {
-      suppressNextSpeakRef.current = false;
-      return;
-    }
     if (!voiceSessionRef.current) return;
     const synth = window.speechSynthesis;
     if (!synth || typeof synth.speak !== 'function') return;
@@ -463,9 +432,6 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
       liveTaskList?: boolean;
       quickReplies?: string[];
       sender?: string;
-      audioUrl?: string;
-      audioDurationSec?: number;
-      audioMimeType?: string;
     },
   ) => {
     const sender =
@@ -480,9 +446,6 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
         text,
         liveTaskList: options?.liveTaskList,
         quickReplies: options?.quickReplies,
-        audioUrl: options?.audioUrl,
-        audioDurationSec: options?.audioDurationSec,
-        audioMimeType: options?.audioMimeType,
         createdAt: new Date().toISOString(),
       },
     ]);
@@ -565,14 +528,10 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
     source: 'file',
   });
 
-  const handleAnswer = (
-    raw: string,
-    userMessageMeta?: { audioUrl?: string; audioDurationSec?: number; audioMimeType?: string; silentReply?: boolean },
-  ) => {
+  const handleAnswer = (raw: string) => {
     const text = normalizeSpace(raw);
     if (!text) return;
-    if (userMessageMeta?.silentReply) suppressNextSpeakRef.current = true;
-    push('user', text, userMessageMeta);
+    push('user', text);
     const lower = text.toLowerCase();
 
     if (choosingScope) {
@@ -793,17 +752,9 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
 
     rec.onresult = (event: SpeechRecognitionEventLike) => {
       clearGreetingTimer();
-      let finals = '';
-      let interims = '';
-      for (let i = 0; i < event.results.length; i += 1) {
-        const res = event.results[i];
-        const piece = res?.[0]?.transcript || '';
-        if (!piece) continue;
-        if (res?.isFinal) finals += `${piece} `;
-        else interims += `${piece} `;
-      }
-      voiceFinalRef.current = normalizeSpace(finals);
-      voiceInterimRef.current = normalizeSpace(interims);
+      const { finals, interims } = readSpeechResults(event);
+      voiceFinalRef.current = finals;
+      voiceInterimRef.current = interims;
       const preview = refineEnglishTranscript(getCombinedVoiceTranscript());
       if (preview) {
         setInput(preview);
@@ -862,6 +813,7 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
   startVoiceRef.current = () => startVoice(false);
 
   const startVoiceSession = (id: AgentId = agentId) => {
+    if (dictating) stopDictation();
     const next = VOICE_AGENTS.find((a) => a.id === id) ?? VOICE_AGENTS[0];
     setAgentId(id);
     agentRef.current = next;
@@ -909,6 +861,84 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
     finalizeVoice();
   };
 
+  const startDictation = () => {
+    if (dictating) {
+      stopDictation();
+      return;
+    }
+    if (voiceMode) cancelVoiceSession();
+
+    const win = window as WindowWithSpeech;
+    const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SR) {
+      push('assistant', 'Voice input is not available on this device right now. You can still type your message.');
+      return;
+    }
+
+    dictationBaseInputRef.current = input;
+    dictationCommittedRef.current = '';
+    dictationFinalRef.current = '';
+    dictationInterimRef.current = '';
+    dictationActiveRef.current = true;
+    setDictationWarning(null);
+
+    const rec = new SR();
+    dictationRecogRef.current = rec;
+    rec.lang = localeRef.current;
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+
+    rec.onresult = (event: SpeechRecognitionEventLike) => {
+      const { finals, interims } = readSpeechResults(event);
+      dictationFinalRef.current = finals;
+      dictationInterimRef.current = interims;
+      setInput(buildDictationInputValue());
+      setDictationWarning(null);
+    };
+
+    rec.onerror = (event: SpeechRecognitionErrorEventLike) => {
+      const code = event?.error || '';
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        stopDictation();
+        push('assistant', 'Microphone access was blocked. Allow mic access in your browser bar to use voice to text.');
+        return;
+      }
+      const hint = getSpeechRecognitionHint(code);
+      if (hint && dictationActiveRef.current) {
+        setDictationWarning(hint);
+      }
+    };
+
+    rec.onend = () => {
+      if (dictationActiveRef.current && dictationRecogRef.current === rec) {
+        dictationCommittedRef.current = getCombinedDictationTranscript();
+        dictationFinalRef.current = '';
+        dictationInterimRef.current = '';
+        clearDictationRestartTimer();
+        dictationRestartTimerRef.current = window.setTimeout(() => {
+          if (dictationActiveRef.current && dictationRecogRef.current === rec) {
+            try {
+              rec.start();
+            } catch {
+              stopDictation();
+            }
+          }
+        }, 120);
+      } else {
+        setDictating(false);
+      }
+    };
+
+    try {
+      rec.start();
+      setDictating(true);
+    } catch {
+      stopDictation();
+      push('assistant', 'Could not start voice to text right now. Please try again or type your message.');
+    }
+  };
+
   const handleFileUpload = async (file: File | null) => {
     if (!file) return;
     const name = file.name || 'file';
@@ -948,687 +978,155 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
   };
 
   const send = () => {
-    const value = input;
+    const value = dictating ? buildDictationInputValue() : input;
+    if (dictating) stopDictation();
     setInput('');
     handleAnswer(value);
   };
 
-  const getCurrentNoteElapsedMs = () =>
-    noteElapsedMsRef.current + (noteRecordingActiveRef.current && !notePausedRef.current ? Date.now() - noteSegmentStartRef.current : 0);
-
-  const attachNoteSpeechRecognition = (delayMs = 0): Promise<boolean> =>
-    new Promise((resolve) => {
-      const win = window as WindowWithSpeech;
-      const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
-      if (!SR) {
-        resolve(false);
-        return;
-      }
-
-      const rec = new SR();
-      noteRecogRef.current = rec;
-      noteRecStartedRef.current = false;
-      rec.lang = localeRef.current;
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.maxAlternatives = 1;
-
-      let settled = false;
-      const settle = (started: boolean) => {
-        if (settled) return;
-        settled = true;
-        resolve(started);
-      };
-
-      const startTimeout = window.setTimeout(() => settle(noteRecStartedRef.current), delayMs + 450);
-
-      rec.onstart = () => {
-        noteRecStartedRef.current = true;
-        window.clearTimeout(startTimeout);
-        settle(true);
-      };
-
-      rec.onresult = (event: SpeechRecognitionEventLike) => {
-        let finals = '';
-        let interims = '';
-        for (let i = 0; i < event.results.length; i += 1) {
-          const res = event.results[i];
-          const piece = res?.[0]?.transcript || '';
-          if (!piece) continue;
-          if (res?.isFinal) finals += `${piece} `;
-          else interims += `${piece} `;
-        }
-        noteFinalTextRef.current = normalizeSpace(finals);
-        noteInterimTextRef.current = normalizeSpace(interims);
-        const combined = getCombinedNoteTranscript();
-        const preview = refineEnglishTranscript(combined);
-        if (preview) {
-          noteGotSpeechResultRef.current = true;
-          noteRecErrorRef.current = null;
-          if (preview.length >= noteBestTranscriptRef.current.length || noteBestTranscriptRef.current === '') {
-            noteBestTranscriptRef.current = preview;
-          }
-          setNoteLiveText(preview);
-          if (noteWarningShownRef.current || noteSpeechWarningShownRef.current) {
-            noteWarningShownRef.current = false;
-            noteSpeechWarningShownRef.current = false;
-            setNoteWarning(null);
-          }
-        }
-      };
-
-      rec.onend = () => {
-        if (
-          noteRecordingActiveRef.current &&
-          !notePausedRef.current &&
-          !noteCancelledRef.current &&
-          noteRecogRef.current === rec
-        ) {
-          const latest = getCombinedNoteTranscript();
-          if (latest) {
-            noteCommittedTextRef.current = latest;
-            const refined = refineEnglishTranscript(latest);
-            if (refined.length >= noteBestTranscriptRef.current.length) {
-              noteBestTranscriptRef.current = refined;
-            }
-          }
-          noteFinalTextRef.current = '';
-          noteInterimTextRef.current = '';
-          clearNoteRestartTimer();
-          noteRestartTimerRef.current = window.setTimeout(() => {
-            if (
-              noteRecordingActiveRef.current &&
-              !notePausedRef.current &&
-              !noteCancelledRef.current &&
-              noteRecogRef.current === rec
-            ) {
-              try {
-                rec.start();
-              } catch {
-                // Ignore transient restart errors; audio recording still continues.
-              }
-            }
-          }, 120);
-        }
-      };
-
-      rec.onerror = (event: SpeechRecognitionErrorEventLike) => {
-        const code = event?.error || '';
-        if (code && code !== 'no-speech') {
-          noteRecErrorRef.current = code;
-        }
-        const hint = getSpeechRecognitionHint(code);
-        if (hint && !noteCancelledRef.current && noteRecordingActiveRef.current) {
-          noteWarningShownRef.current = true;
-          setNoteWarning(hint);
-        }
-        if (code === 'not-allowed' || code === 'service-not-allowed' || code === 'audio-capture') {
-          window.clearTimeout(startTimeout);
-          settle(false);
-        }
-      };
-
-      const launch = () => {
-        if (noteRecogRef.current !== rec || noteCancelledRef.current || notePausedRef.current) {
-          window.clearTimeout(startTimeout);
-          settle(false);
-          return;
-        }
-        try {
-          rec.start();
-        } catch {
-          window.clearTimeout(startTimeout);
-          settle(false);
-        }
-      };
-
-      if (delayMs > 0) {
-        window.setTimeout(launch, delayMs);
-      } else {
-        launch();
-      }
-    });
-
-  const startAudioMeter = (stream: MediaStream) => {
-    stopAudioMeter();
-    const win = window as WindowWithSpeech;
-    const AudioCtx = win.AudioContext || win.webkitAudioContext;
-    if (!AudioCtx) return;
-
-    try {
-      const ctx = new AudioCtx();
-      noteAudioCtxRef.current = ctx;
-      const source = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 64;
-      analyser.smoothingTimeConstant = 0.7;
-      source.connect(analyser);
-
-      const data = new Uint8Array(analyser.frequencyBinCount);
-      noteLastSoundAtRef.current = Date.now();
-      noteHeardAnySoundRef.current = false;
-      noteWarningShownRef.current = false;
-
-      const tick = (nowTs: number) => {
-        if (!noteRecordingActiveRef.current) return;
-        noteRafRef.current = requestAnimationFrame(tick);
-        if (nowTs - noteLastMeterPaintRef.current < 70) return;
-        noteLastMeterPaintRef.current = nowTs;
-
-        if (notePausedRef.current) {
-          setNoteBars(IDLE_BARS);
-          return;
-        }
-
-        analyser.getByteFrequencyData(data);
-        const sampleCount = Math.min(7, data.length);
-        const nextBars: number[] = [];
-        let maxLevel = 0;
-        for (let i = 0; i < sampleCount; i += 1) {
-          const val = data[i * 2] ?? data[i] ?? 0;
-          if (val > maxLevel) maxLevel = val;
-          nextBars.push(Math.max(18, Math.min(100, Math.round((val / 190) * 100))));
-        }
-        while (nextBars.length < 7) nextBars.push(20);
-        setNoteBars(nextBars);
-
-        if (maxLevel > 18) {
-          noteHeardAnySoundRef.current = true;
-          noteLastSoundAtRef.current = Date.now();
-          if (noteWarningShownRef.current && !noteSpeechWarningShownRef.current) {
-            noteWarningShownRef.current = false;
-            setNoteWarning(null);
-          }
-          if (
-            !noteGotSpeechResultRef.current &&
-            !noteSpeechWarningShownRef.current &&
-            getCurrentNoteElapsedMs() > 2800
-          ) {
-            noteSpeechWarningShownRef.current = true;
-            setNoteWarning('Audio is recording, waiting for live English text — if your browser blocks both at once, try Live Voice.');
-          }
-        } else if (
-          !noteHeardAnySoundRef.current &&
-          !noteWarningShownRef.current &&
-          Date.now() - noteLastSoundAtRef.current > 3500
-        ) {
-          noteWarningShownRef.current = true;
-          setNoteWarning('No sound detected — check your microphone or speak closer.');
-        }
-      };
-
-      noteRafRef.current = requestAnimationFrame(tick);
-    } catch {
-      // Fallback gracefully if AudioContext is unavailable in this browser.
-    }
-  };
-
-  const resetNoteDraftRefs = () => {
-    noteCommittedTextRef.current = '';
-    noteFinalTextRef.current = '';
-    noteInterimTextRef.current = '';
-    noteBestTranscriptRef.current = '';
-    noteGotSpeechResultRef.current = false;
-    noteRecErrorRef.current = null;
-    noteRecStartedRef.current = false;
-    noteSpeechWarningShownRef.current = false;
-    noteElapsedMsRef.current = 0;
-    noteSegmentStartRef.current = 0;
-    noteWarningShownRef.current = false;
-    setNoteLiveText('');
-    setNoteSeconds(0);
-    setNoteWarning(null);
-  };
-
-  const startNoteElapsedTimer = () => {
-    clearNoteTimer();
-    noteSegmentStartRef.current = Date.now();
-    noteTimerRef.current = window.setInterval(() => {
-      const elapsedSec = Math.floor(getCurrentNoteElapsedMs() / 1000);
-      setNoteSeconds(Math.min(MAX_VOICE_NOTE_SECONDS, elapsedSec));
-      if (elapsedSec >= MAX_VOICE_NOTE_SECONDS) stopVoiceNoteRef.current();
-    }, 200);
-  };
-
-  const togglePauseVoiceNote = () => {
-    const recorder = noteRecorderRef.current;
-    if (!recorder || recorder.state === 'inactive' || noteProcessing) return;
-
-    if (!notePausedRef.current) {
-      // Pause recording and commit captured English speech cleanly.
-      noteElapsedMsRef.current = getCurrentNoteElapsedMs();
-      notePausedRef.current = true;
-      setNotePaused(true);
-      clearNoteTimer();
-      noteCommittedTextRef.current = getCombinedNoteTranscript();
-      noteFinalTextRef.current = '';
-      noteInterimTextRef.current = '';
-      clearNoteRestartTimer();
-      try {
-        noteRecogRef.current?.stop();
-      } catch {
-        // Ignore stop errors.
-      }
-      noteRecogRef.current = null;
-      if (recorder.state === 'recording' && typeof recorder.pause === 'function') {
-        try {
-          recorder.pause();
-        } catch {
-          // Ignore pause errors on browsers without MediaRecorder.pause.
-        }
-      }
-      setNoteBars(IDLE_BARS);
-    } else {
-      // Resume recording seamlessly.
-      notePausedRef.current = false;
-      setNotePaused(false);
-      noteLastSoundAtRef.current = Date.now();
-      noteWarningShownRef.current = false;
-      noteSpeechWarningShownRef.current = false;
-      setNoteWarning(null);
-      void attachNoteSpeechRecognition(0).then(() => {
-        if (noteCancelledRef.current || notePausedRef.current) return;
-        if (recorder.state === 'paused' && typeof recorder.resume === 'function') {
-          try {
-            recorder.resume();
-          } catch {
-            // Ignore resume errors.
-          }
-        }
-      });
-      startNoteElapsedTimer();
-    }
-  };
-
-  const stopVoiceNote = () => {
-    if (noteProcessing) return;
-    if (!notePausedRef.current) {
-      noteElapsedMsRef.current = getCurrentNoteElapsedMs();
-    }
-    noteRecordingActiveRef.current = false;
-    notePausedRef.current = false;
-    setNotePaused(false);
-    clearNoteTimer();
-    clearNoteRestartTimer();
-    stopAudioMeter();
-
-    const recorder = noteRecorderRef.current;
-    const stopRecorderNow = () => {
-      clearNoteWaitTimer();
-      if (recorder && recorder.state !== 'inactive') {
-        try {
-          recorder.stop();
-        } catch {
-          setNoteProcessing(false);
-          releaseNoteStream();
-        }
-      } else {
-        setNoteProcessing(false);
-        releaseNoteStream();
-      }
-    };
-
-    // Stop speech recognition FIRST while the microphone stream is still active,
-    // so the browser can flush the final spoken words before releasing the mic.
-    const activeRec = noteRecogRef.current;
-    if (activeRec) {
-      setNoteProcessing(true);
-      setNoteRecording(false);
-      let flushed = false;
-      const flushOnce = () => {
-        if (flushed) return;
-        flushed = true;
-        clearNoteWaitTimer();
-        stopRecorderNow();
-      };
-      activeRec.onend = flushOnce;
-      stopNoteRecognition();
-      noteWaitTimerRef.current = window.setTimeout(flushOnce, 1000);
-      return;
-    }
-
-    if (recorder && recorder.state !== 'inactive') {
-      setNoteProcessing(true);
-      stopRecorderNow();
-    } else {
-      releaseNoteStream();
-    }
-    setNoteRecording(false);
-  };
-  stopVoiceNoteRef.current = stopVoiceNote;
-
-  const cancelVoiceNote = () => {
-    noteCancelledRef.current = true;
-    noteRecordingActiveRef.current = false;
-    notePausedRef.current = false;
-    setNotePaused(false);
-    setNoteProcessing(false);
-    clearNoteTimer();
-    clearNoteRestartTimer();
-    clearNoteWaitTimer();
-    stopAudioMeter();
-    stopNoteRecognition();
-    noteRecogRef.current = null;
-    const recorder = noteRecorderRef.current;
-    if (recorder && recorder.state !== 'inactive') {
-      try {
-        recorder.stop();
-      } catch {
-        // Ignore stop errors.
-      }
-    }
-    noteRecorderRef.current = null;
-    releaseNoteStream();
-    noteChunksRef.current = [];
-    resetNoteDraftRefs();
-    setNoteRecording(false);
-  };
-
-  useEffect(() => {
-    if (!noteRecording) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        cancelVoiceNote();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  });
-
-  const startVoiceNote = async () => {
-    if (noteRecording || noteProcessing) return;
-    const switchingFromVoiceCall = voiceMode;
-    if (switchingFromVoiceCall) cancelVoiceSession();
-    clearNoteWaitTimer();
-    if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      push('assistant', 'Voice recording is not available on this device right now. You can still type your message.');
-      return;
-    }
-
-    noteCancelledRef.current = false;
-    noteRecordingActiveRef.current = true;
-    notePausedRef.current = false;
-    setNotePaused(false);
-    resetNoteDraftRefs();
-
-    // Start speech recognition FIRST (in the direct click gesture) before opening MediaRecorder,
-    // avoiding microphone contention on Windows/Bluetooth headsets that starves live transcription.
-    const speechReadyPromise = attachNoteSpeechRecognition(switchingFromVoiceCall ? 180 : 0);
-
-    try {
-      await speechReadyPromise;
-      if (noteCancelledRef.current) {
-        stopNoteRecognition();
-        noteRecogRef.current = null;
-        return;
-      }
-
-      // Use default audio constraints so the browser shares the already-active microphone
-      // instead of reconfiguring sample rate/DSP drivers mid-session.
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (noteCancelledRef.current) {
-        stream.getTracks().forEach((track) => track.stop());
-        stopNoteRecognition();
-        noteRecogRef.current = null;
-        return;
-      }
-
-      noteStreamRef.current = stream;
-      noteChunksRef.current = [];
-
-      const preferredMime = getSupportedAudioMimeType();
-      notePreferredMimeRef.current = preferredMime;
-      const recorderOptions: MediaRecorderOptions = preferredMime
-        ? { mimeType: preferredMime, audioBitsPerSecond: AUDIO_RECORDING_BITRATE }
-        : { audioBitsPerSecond: AUDIO_RECORDING_BITRATE };
-      const recorder = new MediaRecorder(stream, recorderOptions);
-      noteRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (event: BlobEvent) => {
-        if (event.data && event.data.size > 0) noteChunksRef.current.push(event.data);
-      };
-
-      const sendCapturedNote = (clip: Blob, mimeType: string, elapsedMs: number) => {
-        setNoteProcessing(false);
-        if (noteCancelledRef.current || clip.size === 0) return;
-
-        const combinedRefined = refineEnglishTranscript(getCombinedNoteTranscript());
-        const transcript = combinedRefined || noteBestTranscriptRef.current;
-        const heardAudio = noteHeardAnySoundRef.current;
-        const recError = noteRecErrorRef.current;
-        noteRecogRef.current = null;
-        resetNoteDraftRefs();
-
-        // Guard against accidental quick taps with no speech.
-        if (elapsedMs < MIN_VOICE_NOTE_MS && !transcript) {
-          suppressNextSpeakRef.current = true;
-          push('assistant', 'That clip was very short. Hold on for a moment, speak your English request, then press Stop & Send.');
-          return;
-        }
-
-        const durationSec = Math.max(1, Math.min(MAX_VOICE_NOTE_SECONDS, Math.round(elapsedMs / 1000)));
-        const audioUrl = URL.createObjectURL(clip);
-        noteUrlsRef.current.add(audioUrl);
-
-        if (!transcript) {
-          push('user', '(Voice note)', {
-            audioUrl,
-            audioDurationSec: durationSec,
-            audioMimeType: mimeType,
-          });
-          suppressNextSpeakRef.current = true;
-          if (heardAudio) {
-            const detail =
-              recError === 'audio-capture' || recError === 'aborted'
-                ? 'Your browser paused live text while the recorder held the microphone.'
-                : recError === 'network'
-                  ? 'Live English text hit a brief connection hiccup while recording.'
-                  : 'Your audio clip recorded clearly, though your browser did not return live English text during simultaneous recording.';
-            push('assistant', `${detail} Use "Try Live Voice" for instant voice-to-text.`, {
-              quickReplies: ['Try Live Voice'],
-            });
-          } else {
-            push(
-              'assistant',
-              'I saved your clip here, though the microphone sounded very quiet. Check your mic input or try Live Voice.',
-              { quickReplies: ['Try Live Voice'] },
-            );
-          }
-          return;
-        }
-
-        answerRef.current(transcript, {
-          audioUrl,
-          audioDurationSec: durationSec,
-          audioMimeType: mimeType,
-          silentReply: true,
-        });
-      };
-
-      recorder.onstop = () => {
-        clearNoteTimer();
-        clearNoteRestartTimer();
-        stopAudioMeter();
-        releaseNoteStream();
-        noteRecorderRef.current = null;
-        setNoteRecording(false);
-        setNotePaused(false);
-
-        if (noteCancelledRef.current) {
-          noteChunksRef.current = [];
-          noteCancelledRef.current = false;
-          stopNoteRecognition();
-          noteRecogRef.current = null;
-          setNoteProcessing(false);
-          resetNoteDraftRefs();
-          return;
-        }
-
-        const mimeType = recorder.mimeType || notePreferredMimeRef.current || 'audio/webm';
-        const clip = new Blob(noteChunksRef.current, { type: mimeType });
-        noteChunksRef.current = [];
-        const elapsedMs = noteElapsedMsRef.current || 0;
-        sendCapturedNote(clip, mimeType, elapsedMs);
-      };
-
-      startAudioMeter(stream);
-
-      noteElapsedMsRef.current = 0;
-      setNoteSeconds(0);
-      setNoteRecording(true);
-      recorder.start(200);
-      startNoteElapsedTimer();
-    } catch (error) {
-      stopNoteRecognition();
-      noteRecogRef.current = null;
-      releaseNoteStream();
-      stopAudioMeter();
-      setNoteRecording(false);
-      setNotePaused(false);
-      setNoteProcessing(false);
-      resetNoteDraftRefs();
-      push('assistant', getAudioRecordingErrorMessage(error));
-    }
-  };
-
-  const removeMessageAudio = (messageId: string) => {
-    setMessages((prev) =>
-      prev.map((m) => {
-        if (m.id !== messageId || !m.audioUrl) return m;
-        discardNoteUrl(m.audioUrl);
-        return { ...m, audioUrl: undefined, audioRemoved: true };
-      }),
-    );
-  };
-
   const statusText = listening
-    ? `${activeAgent.name} is listening`
+    ? `${activeAgent.name} · Listening`
     : speaking
-      ? `${activeAgent.name} is speaking`
+      ? `${activeAgent.name} · Speaking`
       : voiceMode
-        ? `${activeAgent.name} is ready`
-        : noteRecording
-          ? notePaused
-            ? 'Recording paused'
-            : 'Recording voice note'
-          : noteProcessing
-            ? 'Finishing transcript'
-            : 'Converse · Typing mode';
+        ? `${activeAgent.name} · Ready`
+        : dictating
+          ? 'Listening'
+          : '';
+
+  const isStatusActive = listening || speaking || voiceMode || dictating;
 
   const statusDotClass =
-    listening || (noteRecording && !notePaused)
+    listening || dictating
       ? 'cv-status-dot cv-status-dot--listening'
-      : speaking || voiceMode || noteProcessing
+      : speaking || voiceMode
         ? 'cv-status-dot cv-status-dot--active'
         : 'cv-status-dot';
-
-  const recordingBarClass = noteProcessing
-    ? 'cv-recording-bar cv-recording-bar--processing'
-    : notePaused
-      ? 'cv-recording-bar cv-recording-bar--paused'
-      : 'cv-recording-bar';
 
   return (
     <div className={`cv-shell${isPreview ? ' cv-shell--preview' : ''}`}>
       <div className="cv-main">
         <header className="cv-header">
-          <div className="cv-header-top">
-            <div className="cv-header-meta">
-              <p className="cv-eyebrow">Workspace</p>
-              <div className="cv-title-row">
-                <h1 className="cv-title">Converse</h1>
-                <span className="cv-status-pill" aria-live="polite">
-                  <span className={statusDotClass} aria-hidden="true" />
-                  {statusText}
-                </span>
-              </div>
-              <p className="cv-subtitle">
-                Chat warmly by typing with Converse, record a crisp English voice note, or start a live voice chat with Aarav or Ananya.
-              </p>
-            </div>
+          <div className="cv-header-brand">
+            <span className="cv-logo" aria-hidden="true">
+              <MessageSquare className="w-4 h-4" />
+            </span>
+            <h1 className="cv-title">Converse</h1>
+            {isStatusActive ? (
+              <span className="cv-status-pill" aria-live="polite">
+                <span className={statusDotClass} aria-hidden="true" />
+                {statusText}
+              </span>
+            ) : (
+              <span
+                className={statusDotClass}
+                title="Typing mode"
+                aria-label="Typing mode"
+              />
+            )}
             {uploadedFile && (
               <Badge variant="accent">Attached: {uploadedFile.name}</Badge>
             )}
           </div>
 
-          <div className="cv-voice-bar">
-            <div className="cv-voice-left">
-              <span className="cv-voice-label">Voice companion:</span>
-              <div className="cv-persona-group" role="group" aria-label="Choose voice companion">
-                {VOICE_AGENTS.map((agent) => {
-                  const selected = agentId === agent.id;
-                  return (
-                    <button
-                      key={agent.id}
-                      type="button"
-                      onClick={() => {
-                        setAgentId(agent.id);
-                        agentRef.current = agent;
-                        if (voiceMode) startVoiceSession(agent.id);
-                      }}
-                      aria-pressed={selected}
-                      title={`Talk with ${agent.name}`}
-                      className={`cv-persona-btn${selected ? ' cv-persona-btn--active' : ''}`}
-                    >
-                      <Volume2 className="w-3.5 h-3.5" />
-                      {agent.name}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="cv-voice-actions">
-              <select
-                aria-label="English voice accent"
-                value={englishLocale}
-                onChange={(e) => {
-                  const next = e.target.value as EnglishLocale;
-                  setEnglishLocale(next);
-                  localeRef.current = next;
-                }}
-                className="cv-locale-select"
+          <div className="cv-header-controls">
+            <div className="cv-companion-wrap" ref={companionMenuRef}>
+              <button
+                type="button"
+                aria-label="Voice companion and accent settings"
+                aria-haspopup="menu"
+                aria-expanded={companionMenuOpen}
+                onClick={() => setCompanionMenuOpen((open) => !open)}
+                className={`cv-companion-trigger${companionMenuOpen ? ' cv-companion-trigger--open' : ''}`}
               >
-                {ENGLISH_LOCALE_OPTIONS.map((opt) => (
-                  <option key={opt.code} value={opt.code}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                <Volume2 className="w-3.5 h-3.5" />
+                <span>{activeAgent.name}</span>
+                <ChevronDown className="w-3.5 h-3.5 cv-companion-caret" />
+              </button>
 
-              {!voiceMode ? (
-                <button
-                  type="button"
-                  onClick={() => startVoiceSession(agentId)}
-                  className="cv-voice-action cv-voice-action--start"
-                >
-                  <Mic className="w-3.5 h-3.5" />
-                  <span>Start Voice</span>
-                </button>
-              ) : (
-                <>
-                  {listening && (
-                    <button
-                      type="button"
-                      onClick={stopAndSendVoice}
-                      className="cv-voice-action cv-voice-action--start"
-                    >
-                      <Square className="w-3 h-3 fill-current" />
-                      <span>Send Voice</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={cancelVoiceSession}
-                    className="cv-voice-action cv-voice-action--cancel"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                    <span>Cancel Voice</span>
-                  </button>
-                </>
+              {companionMenuOpen && (
+                <div className="cv-companion-menu" role="menu" aria-label="Voice settings">
+                  <p className="cv-companion-section-label">Voice companion</p>
+                  {VOICE_AGENTS.map((agent) => {
+                    const selected = agentId === agent.id;
+                    return (
+                      <button
+                        key={agent.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        onClick={() => {
+                          setAgentId(agent.id);
+                          agentRef.current = agent;
+                          setCompanionMenuOpen(false);
+                          if (voiceMode) startVoiceSession(agent.id);
+                        }}
+                        className={`cv-companion-item${selected ? ' cv-companion-item--active' : ''}`}
+                      >
+                        <span>{agent.name}</span>
+                        {selected && <Check className="w-3.5 h-3.5" />}
+                      </button>
+                    );
+                  })}
+
+                  <div className="cv-companion-divider" />
+
+                  <p className="cv-companion-section-label">English accent</p>
+                  {ENGLISH_LOCALE_OPTIONS.map((opt) => {
+                    const selected = englishLocale === opt.code;
+                    return (
+                      <button
+                        key={opt.code}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        onClick={() => {
+                          setEnglishLocale(opt.code);
+                          localeRef.current = opt.code;
+                          setCompanionMenuOpen(false);
+                        }}
+                        className={`cv-companion-item${selected ? ' cv-companion-item--active' : ''}`}
+                      >
+                        <span>{opt.label}</span>
+                        {selected && <Check className="w-3.5 h-3.5" />}
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
+
+            {!voiceMode ? (
+              <button
+                type="button"
+                onClick={() => startVoiceSession(agentId)}
+                className="cv-voice-action cv-voice-action--start"
+              >
+                <Mic className="w-3.5 h-3.5" />
+                <span>Start Voice</span>
+              </button>
+            ) : (
+              <>
+                {listening && (
+                  <button
+                    type="button"
+                    onClick={stopAndSendVoice}
+                    className="cv-voice-action cv-voice-action--start"
+                  >
+                    <Square className="w-3 h-3 fill-current" />
+                    <span>Send Voice</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={cancelVoiceSession}
+                  className="cv-voice-action cv-voice-action--cancel"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Cancel</span>
+                </button>
+              </>
+            )}
           </div>
         </header>
 
@@ -1640,18 +1138,6 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
               <div key={m.id} className={`cv-message ${isUser ? 'cv-message--user' : 'cv-message--assistant'}`}>
                 <span className="cv-sender">{m.sender}</span>
                 <div className={`cv-bubble ${isUser ? 'cv-bubble--user' : 'cv-bubble--assistant'}`}>
-                  {m.audioUrl && (
-                    <div className="cv-bubble-audio">
-                      <ConverseVoiceNotePlayer
-                        src={m.audioUrl}
-                        durationSec={m.audioDurationSec ?? 1}
-                        mimeType={m.audioMimeType}
-                        onRemove={() => removeMessageAudio(m.id)}
-                      />
-                      <p className="cv-bubble-note">Voice note · stays on this device</p>
-                    </div>
-                  )}
-                  {m.audioRemoved && <p className="cv-bubble-removed">Audio clip removed (text kept)</p>}
                   {m.liveTaskList ? liveListText : m.text}
                 </div>
                 {isLast && !isUser && m.quickReplies && m.quickReplies.length > 0 && (
@@ -1660,13 +1146,7 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
                       <button
                         key={reply}
                         type="button"
-                        onClick={() => {
-                          if (reply === 'Try Live Voice') {
-                            startVoiceSession(agentId);
-                          } else {
-                            handleAnswer(reply);
-                          }
-                        }}
+                        onClick={() => handleAnswer(reply)}
                         className="cv-chip"
                       >
                         {reply}
@@ -1712,60 +1192,29 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
             </div>
           )}
 
-          {(noteRecording || noteProcessing) && (
-            <div className={recordingBarClass} aria-live="polite">
+          {dictating && (
+            <div className="cv-recording-bar" aria-live="polite">
               <div className="cv-recording-row">
                 <div className="cv-recording-status">
-                  <span className="cv-wave-live" aria-hidden="true">
-                    {noteBars.map((height, idx) => (
-                      <span
-                        key={idx}
-                        className="cv-wave-bar"
-                        style={
-                          noteProcessing
-                            ? { height: '70%', animationDelay: `${idx * 90}ms` }
-                            : { height: `${height}%` }
-                        }
-                      />
-                    ))}
-                  </span>
-                  <span>
-                    {noteProcessing
-                      ? 'Finishing your English transcript...'
-                      : notePaused
-                        ? `Paused · ${formatClipDuration(noteSeconds)} / ${formatClipDuration(MAX_VOICE_NOTE_SECONDS)}`
-                        : `Recording · ${formatClipDuration(noteSeconds)} / ${formatClipDuration(MAX_VOICE_NOTE_SECONDS)}`}
-                  </span>
+                  <span className="cv-status-dot cv-status-dot--listening" aria-hidden="true" />
+                  <span>Listening in English — speak naturally and watch your text appear below</span>
                 </div>
-                {!noteProcessing && (
-                  <div className="cv-preview-actions">
-                    <Button size="sm" variant="secondary" onClick={togglePauseVoiceNote}>
-                      {notePaused ? <Play className="w-3 h-3 fill-current" /> : <Pause className="w-3 h-3 fill-current" />}
-                      <span>{notePaused ? 'Resume' : 'Pause'}</span>
-                    </Button>
-                    <Button size="sm" variant="primary" onClick={stopVoiceNote}>
-                      <Send className="w-3 h-3" />
-                      <span>Stop &amp; Send</span>
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={cancelVoiceNote}>
-                      <X className="w-3.5 h-3.5" />
-                      <span>Cancel</span>
-                    </Button>
-                  </div>
-                )}
+                <div className="cv-preview-actions">
+                  <Button size="sm" variant="secondary" onClick={stopDictation}>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Done</span>
+                  </Button>
+                  <Button size="sm" variant="primary" onClick={send}>
+                    <Send className="w-3 h-3" />
+                    <span>Send</span>
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={cancelDictation}>
+                    <X className="w-3.5 h-3.5" />
+                    <span>Cancel</span>
+                  </Button>
+                </div>
               </div>
-              {noteLiveText ? (
-                <p className="cv-recording-heard">Heard: &ldquo;{noteLiveText}&rdquo;</p>
-              ) : (
-                !noteProcessing && (
-                  <p className="cv-recording-hint">
-                    {notePaused
-                      ? 'Recording is paused. Click Resume to keep speaking or Stop & Send when ready.'
-                      : 'Speak clearly in English. Press Pause to think, Escape to cancel, or Stop & Send when done.'}
-                  </p>
-                )
-              )}
-              {noteWarning && <p className="cv-recording-warning">{noteWarning}</p>}
+              {dictationWarning && <p className="cv-recording-warning">{dictationWarning}</p>}
             </div>
           )}
 
@@ -1785,13 +1234,12 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
             </label>
             <button
               type="button"
-              disabled={noteProcessing}
-              onClick={noteRecording ? stopVoiceNote : () => void startVoiceNote()}
-              aria-label={noteRecording ? 'Stop recording voice note' : 'Record a voice note'}
-              title={noteRecording ? 'Stop and send voice note' : 'Record an English voice note'}
-              className={`cv-tool-btn${noteRecording ? ' cv-tool-btn--recording' : ''}`}
+              onClick={startDictation}
+              aria-label={dictating ? 'Stop voice to text' : 'Voice to text'}
+              title={dictating ? 'Stop voice to text' : 'Dictate English text note'}
+              className={`cv-tool-btn${dictating ? ' cv-tool-btn--recording' : ''}`}
             >
-              {noteRecording ? <Square className="w-3.5 h-3.5 fill-current" /> : <Mic className="w-4 h-4" />}
+              {dictating ? <Square className="w-3.5 h-3.5 fill-current" /> : <Mic className="w-4 h-4" />}
             </button>
             <textarea
               value={input}
@@ -1812,7 +1260,7 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
             </Button>
           </div>
           <p className="cv-privacy-note">
-            Typing, voice notes, and audio stay on your device while this page is open. Nothing is uploaded or saved.
+            Your chat and voice input stay on this device while this page is open. Nothing is uploaded or saved.
           </p>
         </footer>
       </div>

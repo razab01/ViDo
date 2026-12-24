@@ -18,13 +18,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('ConverseView voice notes', () => {
-  it('shows a friendly fallback message when voice recording is unavailable', () => {
+describe('ConverseView voice-to-text', () => {
+  it('shows a friendly fallback message when voice input is unavailable', () => {
     render(<ConverseView tasks={[]} onCreateTask={vi.fn()} isPreview />);
 
-    fireEvent.click(screen.getByRole('button', { name: /record a voice note/i }));
+    fireEvent.click(screen.getByRole('button', { name: /voice to text/i }));
 
-    expect(screen.getByText(/voice recording is not available on this device/i)).toBeInTheDocument();
+    expect(screen.getByText(/voice input is not available on this device/i)).toBeInTheDocument();
   });
 
   it('renders typing mode self-awareness and sends a chat message cleanly', () => {
@@ -37,12 +37,20 @@ describe('ConverseView voice notes', () => {
     expect(screen.getByText(/I'm doing great, thanks for asking! I'm Converse/i)).toBeInTheDocument();
   });
 
-  it('provides strictly English accent options for voice input', () => {
+  it('opens the compact voice companion dropdown with companions and English accents only', () => {
     render(<ConverseView tasks={[]} onCreateTask={vi.fn()} isPreview />);
 
-    const select = screen.getByRole('combobox', { name: /english voice accent/i });
-    const options = Array.from(select.querySelectorAll('option')).map((o) => o.textContent);
-    expect(options).toEqual(['English (IN)', 'English (US)', 'English (UK)']);
+    const trigger = screen.getByRole('button', { name: /voice companion and accent settings/i });
+    fireEvent.click(trigger);
+
+    expect(screen.getByRole('menuitemradio', { name: 'Aarav' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitemradio', { name: 'Ananya' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitemradio', { name: 'English (IN)' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitemradio', { name: 'English (US)' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitemradio', { name: 'English (UK)' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Ananya' }));
+    expect(trigger).toHaveTextContent('Ananya');
   });
 
   it('hides file-attached clutter when empty and lists one booking suggestion', () => {

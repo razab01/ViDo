@@ -43,6 +43,17 @@ import { ListView } from './views/ListView';
 import { CalendarView } from './views/CalendarView';
 import { AnalyticsView } from './views/AnalyticsView';
 import { ConverseView } from './views/ConverseView';
+import {
+  CompanionMissedCard,
+  CompanionReminderCard,
+  findMissedTaskCheckIn,
+  findUpcomingReminder,
+} from './CompanionReminderCard';
+import {
+  loadPreferredAgentId,
+  savePreferredAgentId,
+  type AgentId,
+} from './views/converseSpeech';
 import { SettingsModal } from './SettingsModal';
 import { NotFoundView } from './views/NotFoundView';
 import { TaskDetailModal } from './TaskDetailModal';
@@ -276,6 +287,29 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
   // Task state: for preview, use SAMPLE_TASKS. For authenticated users, fetch from NestJS backend API.
   const activityKey = 'vido.taskActivity.' + (isPreview ? 'preview' : authUser?.uid || 'anonymous');
   const notificationStorageKey = 'vido.notificationsRead.' + (isPreview ? 'preview' : authUser?.uid || 'anonymous');
+  const companionStorageKey = 'vido.converseCompanion.' + (isPreview ? 'preview' : authUser?.uid || 'anonymous');
+  const [companionAgentId, setCompanionAgentId] = useState<AgentId>(() =>
+    loadPreferredAgentId(companionStorageKey),
+  );
+  const [dismissedReminderKeys, setDismissedReminderKeys] = useState<Set<string>>(() => new Set());
+  const [reminderTick, setReminderTick] = useState(() => new Date());
+
+  useEffect(() => {
+    setCompanionAgentId(loadPreferredAgentId(companionStorageKey));
+  }, [companionStorageKey]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setReminderTick(new Date()), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const handleSelectCompanion = useCallback(
+    (nextAgentId: AgentId) => {
+      setCompanionAgentId(nextAgentId);
+      savePreferredAgentId(companionStorageKey, nextAgentId);
+    },
+    [companionStorageKey],
+  );
   type Activity = { id?: string; title: string; action: string; at: string; isRead?: boolean };
   const [feeds, setFeeds] = useState<Record<string, Activity[]>>({});
   const [serverNotifications, setServerNotifications] = useState<ServerNotification[]>([]);
@@ -1370,6 +1404,8 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
                       setTasks((previous) => [saved, ...previous]);
                     }}
                     isPreview={isPreview}
+                    selectedAgentId={companionAgentId}
+                    onSelectAgent={handleSelectCompanion}
                   />
                 }
               />
@@ -1435,14 +1471,66 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
         }}
       />
 
-      {(pendingDeletions.length > 0 || toastMessage) && (
-        <div className="fixed bottom-6 right-6 z-50 flex max-h-[70vh] w-[min(24rem,calc(100vw-3rem))] flex-col gap-2 overflow-y-auto">
+      {(() => {
+        const upcomingReminder = findUpcomingReminder(tasks, reminderTick, dismissedReminderKeys);
+        const missedCheckIn = upcomingReminder
+          ? null
+          : findMissedTaskCheckIn(tasks, reminderTick, dismissedReminderKeys);
+        if (!upcomingReminder && !missedCheckIn && pendingDeletions.length === 0 && !toastMessage) return null;
+        return (
+        <div className="fixed bottom-6 right-6 z-50 flex max-h-[75vh] w-[min(25rem,calc(100vw-2rem))] flex-col gap-3 overflow-y-auto pointer-events-none">
+          {upcomingReminder && (
+            <CompanionReminderCard
+              reminder={upcomingReminder}
+              agentId={companionAgentId}
+              onOpenTask={(task) => handleTaskClick(task)}
+              onMarkDone={(task) => handleToggleTask(task)}
+              onDismiss={(slotKey) => {
+                setDismissedReminderKeys((prev) => {
+                  const next = new Set(prev);
+                  next.add(slotKey);
+                  return next;
+                });
+              }}
+            />
+          )}
+          {missedCheckIn && (
+            <CompanionMissedCard
+              key={missedCheckIn.slotKey}
+              checkIn={missedCheckIn}
+              agentId={companionAgentId}
+              tasks={tasks}
+              calendarEvents={calendar.events}
+              now={reminderTick}
+              onReschedule={(task, dueDate, dueTime) => {
+                void handleUpdateTask(task.id, { dueDate, dueTime }).then(() => {
+                  setDismissedReminderKeys((prev) => {
+                    const next = new Set(prev);
+                    next.add(missedCheckIn.slotKey);
+                    return next;
+                  });
+                  showToast(`Moved "${task.title}" to ${dueDate} at ${dueTime}.`);
+                }).catch(() => {
+                  showToast('Could not reschedule task right now.', 'error');
+                });
+              }}
+              onOpenTask={(task) => handleTaskClick(task)}
+              onMarkDone={(task) => handleToggleTask(task)}
+              onDismiss={(slotKey) => {
+                setDismissedReminderKeys((prev) => {
+                  const next = new Set(prev);
+                  next.add(slotKey);
+                  return next;
+                });
+              }}
+            />
+          )}
           {pendingDeletions.map((deletion) => (
             <div
               key={deletion.task.id}
               role="status"
               aria-live="polite"
-              className="flex items-center justify-between gap-3 rounded-xl border border-white/20 bg-[var(--dark)] px-4 py-3 text-white shadow-2xl animate-in fade-in slide-in-from-bottom-2 duration-200"
+              className="pointer-events-auto flex items-center justify-between gap-3 rounded-xl border border-white/20 bg-[var(--dark)] px-4 py-3 text-white shadow-2xl animate-in fade-in slide-in-from-bottom-2 duration-200"
             >
               <p className="min-w-0 text-xs font-medium text-gray-100">
                 “{deletion.task.title}” deleted
@@ -1462,7 +1550,7 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
             <div
               role={toastMessage.tone === 'error' ? 'alert' : 'status'}
               aria-live={toastMessage.tone === 'error' ? 'assertive' : 'polite'}
-              className={`flex items-center gap-3 rounded-xl bg-[var(--dark)] px-4 py-3 text-white shadow-2xl animate-in fade-in slide-in-from-bottom-2 duration-200 ${
+              className={`pointer-events-auto flex items-center gap-3 rounded-xl bg-[var(--dark)] px-4 py-3 text-white shadow-2xl animate-in fade-in slide-in-from-bottom-2 duration-200 ${
                 toastMessage.tone === 'error'
                   ? 'border border-[var(--red)]/70'
                   : 'border border-white/20'
@@ -1500,7 +1588,8 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 };
