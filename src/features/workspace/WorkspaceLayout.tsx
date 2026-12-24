@@ -44,11 +44,17 @@ import { CalendarView } from './views/CalendarView';
 import { AnalyticsView } from './views/AnalyticsView';
 import { ConverseView } from './views/ConverseView';
 import {
+  CompanionGuardCard,
   CompanionMissedCard,
   CompanionReminderCard,
   findMissedTaskCheckIn,
   findUpcomingReminder,
 } from './CompanionReminderCard';
+import {
+  checkTaskCreationConflict,
+  findNextOpenSlotOnDate,
+  type TaskCreationConflict,
+} from '../../data/taskIntelligence';
 import {
   loadPreferredAgentId,
   savePreferredAgentId,
@@ -293,6 +299,11 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
   );
   const [dismissedReminderKeys, setDismissedReminderKeys] = useState<Set<string>>(() => new Set());
   const [reminderTick, setReminderTick] = useState(() => new Date());
+  const [creationGuard, setCreationGuard] = useState<{
+    conflict: TaskCreationConflict;
+    candidate: SampleTask;
+    suggestedTime: string | null;
+  } | null>(null);
 
   useEffect(() => {
     setCompanionAgentId(loadPreferredAgentId(companionStorageKey));
@@ -418,17 +429,46 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
         at: item.createdAt,
         isRead: item.isRead,
       }));
+  const previewTasksKey = 'vido.previewTasks';
+  const loadPreviewTasks = (): SampleTask[] => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(previewTasksKey) || 'null');
+      if (Array.isArray(raw)) {
+        const valid = raw.filter(
+          (row): row is SampleTask =>
+            Boolean(row) &&
+            typeof row === 'object' &&
+            typeof row.id === 'string' &&
+            typeof row.title === 'string' &&
+            typeof row.dueDate === 'string',
+        );
+        if (valid.length > 0) return valid;
+      }
+    } catch {
+      // Fall back to sample fixtures if storage is unavailable or corrupted.
+    }
+    return SAMPLE_TASKS;
+  };
   const [tasks, setTasks] = useState<SampleTask[]>(() => {
     if (isPreview) {
-      return SAMPLE_TASKS;
+      return loadPreviewTasks();
     }
     return [];
   });
 
+  useEffect(() => {
+    if (!isPreview) return;
+    try {
+      localStorage.setItem(previewTasksKey, JSON.stringify(tasks));
+    } catch {
+      // Keep session tasks in memory when storage is unavailable.
+    }
+  }, [isPreview, tasks]);
+
   // Re-sync tasks from NestJS backend when active user changes
   useEffect(() => {
     if (isPreview) {
-      setTasks(SAMPLE_TASKS);
+      setTasks(loadPreviewTasks());
       return;
     }
     if (!authUser?.uid) {
@@ -641,13 +681,31 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
     setIsDetailOpen(true);
   };
 
-  const handleCreateTask = (newTask: SampleTask) => {
+  const commitCreateTask = (newTask: SampleTask) => {
     setTasks((prev) => [newTask, ...prev]);
     if (!isPreview && authUser?.uid) {
-      void createUserTask(newTask, authUser.uid).then(saved => recordActivity(saved, 'Created')).catch(() => showToast('Task could not be saved.', 'error'));
+      void createUserTask(newTask, authUser.uid)
+        .then((saved) => recordActivity(saved, 'Created'))
+        .catch(() => showToast('Task could not be saved.', 'error'));
     }
     if (isPreview) recordActivity(newTask, 'Created');
     showToast(`Task "${newTask.title}" added to your workspace.`);
+  };
+
+  const handleCreateTask = (newTask: SampleTask) => {
+    const conflict = checkTaskCreationConflict(newTask, tasks);
+    if (conflict) {
+      const isOnConverse = location.pathname.endsWith('/converse');
+      if (!isOnConverse) {
+        const suggestedTime =
+          conflict.kind === 'time_conflict' && newTask.dueTime
+            ? findNextOpenSlotOnDate(newTask.dueDate, newTask.dueTime, tasks)
+            : null;
+        setCreationGuard({ conflict, candidate: newTask, suggestedTime });
+      }
+      return;
+    }
+    commitCreateTask(newTask);
   };
 
   const handleExportCsv = () => {
@@ -1472,13 +1530,32 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
       />
 
       {(() => {
+        const isOnConverse = location.pathname.endsWith('/converse');
+        const activeGuard = isOnConverse ? null : creationGuard;
         const upcomingReminder = findUpcomingReminder(tasks, reminderTick, dismissedReminderKeys);
         const missedCheckIn = upcomingReminder
           ? null
           : findMissedTaskCheckIn(tasks, reminderTick, dismissedReminderKeys);
-        if (!upcomingReminder && !missedCheckIn && pendingDeletions.length === 0 && !toastMessage) return null;
+        if (!activeGuard && !upcomingReminder && !missedCheckIn && pendingDeletions.length === 0 && !toastMessage) return null;
         return (
         <div className="fixed bottom-6 right-6 z-50 flex max-h-[75vh] w-[min(25rem,calc(100vw-2rem))] flex-col gap-3 overflow-y-auto pointer-events-none">
+          {activeGuard && (
+            <CompanionGuardCard
+              conflict={activeGuard.conflict}
+              candidate={activeGuard.candidate}
+              suggestedTime={activeGuard.suggestedTime}
+              agentId={companionAgentId}
+              onUseSuggestedTime={(candidate, nextTime) => {
+                setCreationGuard(null);
+                commitCreateTask({ ...candidate, dueTime: nextTime });
+              }}
+              onOpenExisting={(existingTask) => {
+                setCreationGuard(null);
+                handleTaskClick(existingTask);
+              }}
+              onDismiss={() => setCreationGuard(null)}
+            />
+          )}
           {upcomingReminder && (
             <CompanionReminderCard
               reminder={upcomingReminder}

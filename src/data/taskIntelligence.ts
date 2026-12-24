@@ -156,6 +156,73 @@ export function detectConflicts(task: Pick<SampleTask, 'id' | 'dueDate' | 'dueTi
   return tasks.filter((t) => t.id !== task.id && t.state === 'active' && !t.isArchived && t.dueDate === task.dueDate && t.dueTime === task.dueTime);
 }
 
+export interface TaskCreationConflict {
+  kind: 'duplicate' | 'time_conflict';
+  existingTask: SampleTask;
+}
+
+/**
+ * Enforces two creation invariants across active, non-archived tasks:
+ * 1. Exact duplicate: same title (normalized), same dueDate, and same dueTime.
+ * 2. Time conflict: no two active tasks may share the exact same dueDate and dueTime.
+ */
+export function checkTaskCreationConflict(
+  candidate: Pick<SampleTask, 'title' | 'dueDate' | 'dueTime'> & { id?: string },
+  tasks: SampleTask[],
+): TaskCreationConflict | null {
+  const candidateTitle = norm(candidate.title);
+  const candidateTime = (candidate.dueTime || '').trim();
+
+  let timeConflictTask: SampleTask | null = null;
+  for (const existing of tasks) {
+    if (existing.isArchived || existing.state !== 'active') continue;
+    if (candidate.id && existing.id === candidate.id) continue;
+    if (existing.dueDate !== candidate.dueDate) continue;
+
+    const existingTime = (existing.dueTime || '').trim();
+    if (existingTime !== candidateTime) continue;
+
+    if (norm(existing.title) === candidateTitle) {
+      return { kind: 'duplicate', existingTask: existing };
+    }
+    if (candidateTime && !timeConflictTask) {
+      timeConflictTask = existing;
+    }
+  }
+
+  return timeConflictTask ? { kind: 'time_conflict', existingTask: timeConflictTask } : null;
+}
+
+/** Finds the nearest open HH:mm slot (30-min steps) on the same date after a conflicting time. */
+export function findNextOpenSlotOnDate(
+  dateStr: string,
+  preferredTime: string,
+  tasks: SampleTask[],
+): string | null {
+  const match = preferredTime.match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const startMinutes = Number(match[1]) * 60 + Number(match[2]);
+  const occupied = new Set(
+    tasks
+      .filter((t) => !t.isArchived && t.state === 'active' && t.dueDate === dateStr && t.dueTime)
+      .map((t) => t.dueTime!.trim()),
+  );
+
+  // Check forward in 30-min steps through end of day.
+  const firstForward = Math.ceil((startMinutes + 1) / 30) * 30;
+  for (let cursor = firstForward; cursor <= 23 * 60 + 30; cursor += 30) {
+    const label = `${String(Math.floor(cursor / 60)).padStart(2, '0')}:${String(cursor % 60).padStart(2, '0')}`;
+    if (!occupied.has(label)) return label;
+  }
+
+  // Fallback: check earlier slots starting at 07:00.
+  for (let cursor = 7 * 60; cursor < startMinutes; cursor += 30) {
+    const label = `${String(Math.floor(cursor / 60)).padStart(2, '0')}:${String(cursor % 60).padStart(2, '0')}`;
+    if (!occupied.has(label)) return label;
+  }
+  return null;
+}
+
 export function getWorkloadLabel(tasks: SampleTask[], now = new Date()): { label: 'Light' | 'Balanced' | 'Overloaded'; reason: string } {
   const today = getTodayDateString(now);
   const active = tasks.filter((t) => t.state === 'active' && !t.isArchived);

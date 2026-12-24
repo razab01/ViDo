@@ -161,5 +161,9 @@ describe('converseNlu (English-only orthogonal parser)', () => {
     expect(isoAndTime.slots.date).toBe('2027-01-10');
     expect(isoAndTime.slots.startTime).toBe('09:00');
     expect(isoAndTime.slots.priority).toBe('high');
+
+    const nightOut = parseConverseMessage('Night out at 23:54', TODAY);
+    expect(nightOut.slots.title).toBe('Night out');
+    expect(nightOut.slots.startTime).toBe('23:54');
   });
 });

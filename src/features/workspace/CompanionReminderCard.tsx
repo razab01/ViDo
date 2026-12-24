@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, CalendarClock, Check, Clock, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, CalendarClock, Check, Clock, ShieldAlert, X } from 'lucide-react';
 import type { CalendarEvent } from '../../data/calendar';
 import type { SampleTask } from '../../data/sampleTasks';
+import type { TaskCreationConflict } from '../../data/taskIntelligence';
 import type { AgentId } from './views/converseSpeech';
 
 export type DaypartWindow = 'morning' | 'afternoon' | 'night';
@@ -53,6 +54,16 @@ export interface CompanionMissedCardProps {
   onOpenTask: (task: SampleTask) => void;
   onMarkDone: (task: SampleTask) => void;
   onDismiss: (slotKey: string) => void;
+}
+
+export interface CompanionGuardCardProps {
+  conflict: TaskCreationConflict;
+  candidate: SampleTask;
+  suggestedTime: string | null;
+  agentId: AgentId;
+  onUseSuggestedTime: (task: SampleTask, nextTime: string) => void;
+  onOpenExisting: (task: SampleTask) => void;
+  onDismiss: () => void;
 }
 
 const REMINDER_WINDOW_MINUTES = 5;
@@ -431,6 +442,121 @@ export const CompanionReminderCard: React.FC<CompanionReminderCardProps> = ({
                   High priority
                 </span>
               )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  );
+};
+
+export function formatCreationGuardMessage(
+  agentId: AgentId,
+  conflict: TaskCreationConflict,
+  candidateTitle: string,
+  suggestedTime: string | null,
+): string {
+  const { existingTask, kind } = conflict;
+  const when = existingTask.dueTime
+    ? `${existingTask.dueDate} at ${existingTask.dueTime}`
+    : existingTask.dueDate;
+
+  if (kind === 'duplicate') {
+    return agentId === 'ananya'
+      ? `Just a soft heads-up — "${existingTask.title}" is already on your list for ${when}, so I didn't add a duplicate.`
+      : `Gentle pause — "${existingTask.title}" is already scheduled for ${when} with the same title, day, and time.`;
+  }
+
+  if (suggestedTime) {
+    return agentId === 'ananya'
+      ? `"${existingTask.title}" is already using ${when}. I can place "${candidateTitle}" at ${suggestedTime} instead if that works for you.`
+      : `That slot (${when}) is already held by "${existingTask.title}". Would you like to book "${candidateTitle}" at ${suggestedTime} instead?`;
+  }
+
+  return agentId === 'ananya'
+    ? `"${existingTask.title}" is already using ${when}. Please pick a different time for "${candidateTitle}".`
+    : `That slot (${when}) is already taken by "${existingTask.title}". Please choose another time for "${candidateTitle}".`;
+}
+
+export const CompanionGuardCard: React.FC<CompanionGuardCardProps> = ({
+  conflict,
+  candidate,
+  suggestedTime,
+  agentId,
+  onUseSuggestedTime,
+  onOpenExisting,
+  onDismiss,
+}) => {
+  const agentName = agentId === 'ananya' ? 'Ananya' : 'Aarav';
+  const isDuplicate = conflict.kind === 'duplicate';
+  const message = formatCreationGuardMessage(agentId, conflict, candidate.title, suggestedTime);
+
+  const barClass = isDuplicate ? 'bg-[var(--red)]' : 'bg-[var(--amber)]';
+  const badgeClass = isDuplicate
+    ? 'bg-[var(--red-soft)] text-[var(--red)]'
+    : 'bg-[var(--amber-soft)] text-[var(--amber)]';
+  const avatarClass = isDuplicate
+    ? 'bg-[var(--red-soft)] text-[var(--red)]'
+    : 'bg-[var(--amber-soft)] text-[var(--amber)]';
+
+  return (
+    <aside
+      role="alert"
+      aria-live="assertive"
+      aria-label={`${agentName} scheduling alert`}
+      className="pointer-events-auto relative overflow-hidden rounded-2xl border border-[var(--line-strong)] bg-[var(--surface)] shadow-xl transition-all duration-200 animate-in fade-in slide-in-from-bottom-3"
+    >
+      <div className={`h-1 w-full ${barClass}`} />
+
+      <div className="p-4">
+        <div className="flex items-start gap-3">
+          <div className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--line)] font-display text-sm font-bold ${avatarClass}`}>
+            {agentName.charAt(0)}
+            <span
+              className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--surface)] ${barClass}`}
+              aria-hidden="true"
+            />
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span className="text-xs font-bold tracking-tight text-[var(--ink)]">{agentName}</span>
+                <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${badgeClass}`}>
+                  <ShieldAlert className="h-2.5 w-2.5" />
+                  {isDuplicate ? 'Duplicate task' : 'Time slot taken'}
+                </span>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss alert"
+                onClick={onDismiss}
+                className="rounded-lg p-1 text-[var(--faint)] transition-colors hover:bg-[var(--canvas)] hover:text-[var(--ink)] cursor-pointer shrink-0"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--ink)]">{message}</p>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {!isDuplicate && suggestedTime && (
+                <button
+                  type="button"
+                  onClick={() => onUseSuggestedTime(candidate, suggestedTime)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--surface)] tabular-nums transition-opacity hover:opacity-90 cursor-pointer"
+                >
+                  <span>Use {suggestedTime}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onOpenExisting(conflict.existingTask)}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--canvas)] px-3 py-1.5 text-xs font-semibold text-[var(--ink)] transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
+              >
+                <span>Open existing</span>
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </button>
             </div>
           </div>
         </div>

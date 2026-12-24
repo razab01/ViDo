@@ -24,6 +24,10 @@ import {
   type TaskBookingDraft,
 } from '../../../data/conversePlanner';
 import { answerTaskQuery, parseTaskQuery } from '../../../data/taskQuery';
+import {
+  checkTaskCreationConflict,
+  findNextOpenSlotOnDate,
+} from '../../../data/taskIntelligence';
 import { getTodayDateString } from '../../../utils/dateUtils';
 import {
   answerFromFile,
@@ -475,14 +479,14 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
     setDialogState((prev) => ({ ...prev, pendingDraft: null, partialSlot: null, pendingOptions: [] }));
     setOfferedAll(false);
 
-    const key = (t: Pick<SampleTask, 'title' | 'dueDate' | 'dueTime'>) =>
-      JSON.stringify([normalizeSpace(t.title).toLowerCase(), t.dueDate, t.dueTime || '']);
-    const existing = new Set(tasks.map(key));
-
+    const workingTasks: SampleTask[] = [...tasks];
     let added = 0;
-    let duplicates = 0;
     let incomplete = 0;
     let failed = 0;
+    const duplicateNotes: string[] = [];
+    const conflictNotes: string[] = [];
+    let retryDraft: TaskBookingDraft | null = null;
+    let retrySuggestedTime: string | null = null;
 
     try {
       for (const draft of selection) {
@@ -490,13 +494,34 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
           incomplete += 1;
           continue;
         }
-        if (existing.has(key(draft))) {
-          duplicates += 1;
+        const conflict = checkTaskCreationConflict(draft, workingTasks);
+        if (conflict) {
+          const existing = conflict.existingTask;
+          const when = existing.dueTime ? `${existing.dueDate} at ${existing.dueTime}` : existing.dueDate;
+          if (conflict.kind === 'duplicate') {
+            duplicateNotes.push(`"${existing.title}" is already scheduled for ${when} (same title, day, and time).`);
+          } else {
+            const suggested = draft.dueTime
+              ? findNextOpenSlotOnDate(draft.dueDate, draft.dueTime, workingTasks)
+              : null;
+            if (suggested && selection.length === 1) {
+              retryDraft = { ...draft, dueTime: suggested };
+              retrySuggestedTime = suggested;
+              conflictNotes.push(
+                `"${existing.title}" is already using ${when}. No two tasks can share the same time — would you like "${draft.title}" at ${suggested} instead?`,
+              );
+            } else {
+              conflictNotes.push(
+                `"${existing.title}" is already using ${when}. Please pick a different time for "${draft.title}".`,
+              );
+            }
+          }
           continue;
         }
         try {
-          await onCreateTask(makeTaskFromDraft(draft));
-          existing.add(key(draft));
+          const created = makeTaskFromDraft(draft);
+          await onCreateTask(created);
+          workingTasks.push(created);
           added += 1;
         } catch {
           failed += 1;
@@ -509,11 +534,17 @@ export const ConverseView: React.FC<ConverseViewProps> = ({
       } else if (added > 0) {
         parts.push(`All set — I saved ${added} ${added === 1 ? 'task' : 'tasks'}.`);
       }
-      if (duplicates > 0) parts.push(`${duplicates} ${duplicates === 1 ? 'was' : 'were'} already on your list.`);
+      if (duplicateNotes.length > 0) parts.push(...duplicateNotes);
+      if (conflictNotes.length > 0) parts.push(...conflictNotes);
       if (incomplete > 0) parts.push(`${incomplete} still needed a day before saving.`);
       if (failed > 0) parts.push(`${failed} could not be saved — please try again.`);
 
-      push('assistant', parts.join(' ') || 'Nothing new was added.');
+      if (retryDraft && retrySuggestedTime) {
+        setDialogState((prev) => ({ ...prev, pendingDraft: retryDraft }));
+        push('assistant', parts.join(' '), { quickReplies: ['Confirm', 'Cancel'] });
+      } else {
+        push('assistant', parts.join(' ') || 'Nothing new was added.');
+      }
     } finally {
       savingRef.current = false;
     }

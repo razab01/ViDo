@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import type { SampleTask } from '../../data/sampleTasks';
 import type { CalendarEvent } from '../../data/calendar';
 import {
+  CompanionGuardCard,
   CompanionMissedCard,
   CompanionReminderCard,
   buildFreeSlotPlan,
@@ -13,6 +14,10 @@ import {
   getMissedSlotKey,
   getReminderSlotKey,
 } from './CompanionReminderCard';
+import {
+  checkTaskCreationConflict,
+  findNextOpenSlotOnDate,
+} from '../../data/taskIntelligence';
 
 function makeTask(overrides: Partial<SampleTask> = {}): SampleTask {
   return {
@@ -191,5 +196,73 @@ describe('CompanionMissedCard', () => {
     expect(screen.queryByRole('button', { name: 'Morning' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Today · 22:30' }));
     expect(onReschedule).toHaveBeenCalledWith(task, '2026-12-24', '22:30');
+  });
+});
+
+describe('Task creation guard (duplicate & same-time conflict)', () => {
+  it('blocks exact duplicates and same-time conflicts while ignoring completed/archived tasks', () => {
+    const existing: SampleTask[] = [
+      makeTask({ id: 't1', title: 'Night out', dueDate: '2026-12-24', dueTime: '23:00' }),
+      makeTask({ id: 't2', title: 'Done task', dueDate: '2026-12-24', dueTime: '20:00', state: 'completed' }),
+      makeTask({ id: 't3', title: 'Archived task', dueDate: '2026-12-24', dueTime: '21:00', isArchived: true }),
+    ];
+
+    // Exact duplicate (case-insensitive)
+    expect(
+      checkTaskCreationConflict({ title: '  night   out ', dueDate: '2026-12-24', dueTime: '23:00' }, existing),
+    ).toMatchObject({ kind: 'duplicate', existingTask: { id: 't1' } });
+
+    // Different title, same date & same time -> blocked as time conflict
+    expect(
+      checkTaskCreationConflict({ title: 'Read book', dueDate: '2026-12-24', dueTime: '23:00' }, existing),
+    ).toMatchObject({ kind: 'time_conflict', existingTask: { id: 't1' } });
+
+    // Completed / archived tasks do not block new creation
+    expect(
+      checkTaskCreationConflict({ title: 'Evening walk', dueDate: '2026-12-24', dueTime: '20:00' }, existing),
+    ).toBeNull();
+    expect(
+      checkTaskCreationConflict({ title: 'Evening tea', dueDate: '2026-12-24', dueTime: '21:00' }, existing),
+    ).toBeNull();
+
+    // Unscheduled tasks with different titles are allowed
+    expect(
+      checkTaskCreationConflict({ title: 'Call Alex', dueDate: '2026-12-24' }, existing),
+    ).toBeNull();
+
+    // Next open slot skips occupied 23:00
+    expect(findNextOpenSlotOnDate('2026-12-24', '23:00', existing)).toBe('23:30');
+  });
+
+  it('renders CompanionGuardCard for duplicate and time conflict actions', () => {
+    const existing = makeTask({ id: 't1', title: 'Night out', dueDate: '2026-12-24', dueTime: '18:00' });
+    const candidate = makeTask({ id: 't2', title: 'Team call', dueDate: '2026-12-24', dueTime: '18:00' });
+    const onUseSuggested = vi.fn();
+    const onOpenExisting = vi.fn();
+    const onDismiss = vi.fn();
+
+    render(
+      <CompanionGuardCard
+        conflict={{ kind: 'time_conflict', existingTask: existing }}
+        candidate={candidate}
+        suggestedTime="18:30"
+        agentId="aarav"
+        onUseSuggestedTime={onUseSuggested}
+        onOpenExisting={onOpenExisting}
+        onDismiss={onDismiss}
+      />,
+    );
+
+    expect(screen.getByText('Time slot taken')).toBeInTheDocument();
+    expect(screen.getByText(/Night out/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Use 18:30' }));
+    expect(onUseSuggested).toHaveBeenCalledWith(candidate, '18:30');
+
+    fireEvent.click(screen.getByRole('button', { name: /open existing/i }));
+    expect(onOpenExisting).toHaveBeenCalledWith(existing);
+
+    fireEvent.click(screen.getByRole('button', { name: /dismiss alert/i }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 });

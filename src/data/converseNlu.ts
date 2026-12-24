@@ -167,7 +167,7 @@ const HOUR_WORD =
   '\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve';
 const DAYPART_WORD = 'morning|afternoon|evening|night';
 const ACTIVITY_NOUN =
-  'walk|run|jog|workout|yoga|exercise|class|session|meeting|call|shift|routine|practice|study|swim|cycle|meditation|commute|tea|coffee|reading|shift|standup|sync|review|journal';
+  'walk|run|jog|workout|yoga|exercise|class|session|meeting|call|shift|routine|practice|study|swim|cycle|meditation|commute|tea|coffee|reading|standup|sync|review|journal|out|outing|dinner|lunch|breakfast|movie|party|drive|trip|plan|hangout|stay';
 const MERIDIEM_WORD = `a\\.?m\\.?|p\\.?m\\.?|${DAYPART_WORD}`;
 
 const SAFETY_RE =
