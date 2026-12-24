@@ -38,6 +38,9 @@ export interface WorkspaceTopBarProps {
   reminders?: NotificationBellProps['reminders'];
   onOpenReminder?: NotificationBellProps['onOpenReminder'];
   onClearActivity?: NotificationBellProps['onClearActivity'];
+  onDeleteActivity?: NotificationBellProps['onDeleteActivity'];
+  onToggleActivityRead?: NotificationBellProps['onToggleActivityRead'];
+  onMarkAllServerRead?: NotificationBellProps['onMarkAllServerRead'];
   notificationStorageKey?: NotificationBellProps['storageKey'];
   invitations?: TeamInvitation[];
   onRespondInvitation?: (invitationId: string, accept: boolean) => Promise<void>;
@@ -72,7 +75,7 @@ export const WorkspaceTopBar: React.FC<WorkspaceTopBarProps> = ({
   onPriorityFilterChange,
   onOpenMobileMenu,
   onNewTaskClick,
-  activity, reminders, onOpenReminder, onClearActivity, notificationStorageKey,
+  activity, reminders, onOpenReminder, onClearActivity, onDeleteActivity, onToggleActivityRead, onMarkAllServerRead, notificationStorageKey,
   invitations: propInvitations,
   onRespondInvitation: propOnRespond,
   currentDate,
@@ -336,6 +339,9 @@ export const WorkspaceTopBar: React.FC<WorkspaceTopBarProps> = ({
           reminders={reminders}
           onOpenReminder={onOpenReminder}
           onClearActivity={onClearActivity}
+          onDeleteActivity={onDeleteActivity}
+          onToggleActivityRead={onToggleActivityRead}
+          onMarkAllServerRead={onMarkAllServerRead}
           storageKey={notificationStorageKey}
           invitations={invitations}
           onRespond={handleRespondInvite}

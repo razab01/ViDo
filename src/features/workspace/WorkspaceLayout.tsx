@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   Routes,
   Route,
@@ -28,6 +28,16 @@ import { todayISO } from '../../data/calendar';
 
 import { WorkspaceSidebar } from './WorkspaceSidebar';
 import { WorkspaceTopBar, type GlobalPriorityFilter } from './WorkspaceTopBar';
+import {
+  clearAllUserNotifications,
+  createUserNotification,
+  deleteUserNotification,
+  fetchUserNotifications,
+  markAllUserNotificationsRead,
+  setUserNotificationRead,
+  subscribeNotificationUpdates,
+  type ServerNotification,
+} from '../../lib/notificationStore';
 import { HomeView } from './views/HomeView';
 import { ListView } from './views/ListView';
 import { CalendarView } from './views/CalendarView';
@@ -266,8 +276,9 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
   // Task state: for preview, use SAMPLE_TASKS. For authenticated users, fetch from NestJS backend API.
   const activityKey = 'vido.taskActivity.' + (isPreview ? 'preview' : authUser?.uid || 'anonymous');
   const notificationStorageKey = 'vido.notificationsRead.' + (isPreview ? 'preview' : authUser?.uid || 'anonymous');
-  type Activity = { title: string; action: string; at: string };
+  type Activity = { id?: string; title: string; action: string; at: string; isRead?: boolean };
   const [feeds, setFeeds] = useState<Record<string, Activity[]>>({});
+  const [serverNotifications, setServerNotifications] = useState<ServerNotification[]>([]);
   const readActivity = (key: string): Activity[] => {
     try {
       const rows: unknown = JSON.parse(localStorage.getItem(key) || '[]');
@@ -275,17 +286,104 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
     } catch { return []; }
   };
   const activityCache = useRef<Record<string, Activity[]>>({});
+
+  const refreshServerNotifications = useCallback(() => {
+    if (isPreview || !authUser?.uid) return;
+    void fetchUserNotifications(authUser.uid)
+      .then((res) => setServerNotifications(res.items))
+      .catch(() => undefined);
+  }, [isPreview, authUser?.uid]);
+
+  useEffect(() => {
+    if (isPreview || !authUser?.uid) {
+      setServerNotifications([]);
+      return;
+    }
+    refreshServerNotifications();
+    const unsubscribe = subscribeNotificationUpdates(authUser.uid, refreshServerNotifications);
+    const onFocus = () => refreshServerNotifications();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [isPreview, authUser?.uid, refreshServerNotifications]);
+
   const recordActivity = (task: SampleTask, action: string) => {
+    if (!isPreview && authUser?.uid) {
+      const tempId = `temp-${Date.now()}`;
+      const optimistic: ServerNotification = {
+        id: tempId,
+        type: 'activity',
+        title: action,
+        message: task.title,
+        taskId: task.id,
+        isRead: false,
+        createdAt: new Date().toISOString(),
+      };
+      setServerNotifications((prev) => [optimistic, ...prev]);
+      void createUserNotification(authUser.uid, {
+        type: 'activity',
+        title: action,
+        message: task.title,
+        taskId: task.id,
+      })
+        .then((saved) => {
+          setServerNotifications((prev) => prev.map((item) => (item.id === tempId ? saved : item)));
+        })
+        .catch(() => {
+          setServerNotifications((prev) => prev.filter((item) => item.id !== tempId));
+        });
+      return;
+    }
     const entries = [{ title: task.title, action, at: new Date().toISOString() }, ...(activityCache.current[activityKey] ?? readActivity(activityKey))];
     activityCache.current[activityKey] = entries;
     try { localStorage.setItem(activityKey, JSON.stringify(entries)); } catch { /* Keep session history when storage is full. */ }
     setFeeds(previous => ({ ...previous, [activityKey]: entries }));
   };
+
   const clearActivity = () => {
+    if (!isPreview && authUser?.uid) {
+      const snapshot = serverNotifications;
+      setServerNotifications([]);
+      void clearAllUserNotifications(authUser.uid).catch(() => setServerNotifications(snapshot));
+      return;
+    }
     activityCache.current[activityKey] = [];
     try { localStorage.removeItem(activityKey); } catch { /* Ignore storage errors. */ }
     setFeeds(previous => ({ ...previous, [activityKey]: [] }));
   };
+
+  const handleDeleteNotification = (id: string) => {
+    if (isPreview || !authUser?.uid) return;
+    const snapshot = serverNotifications;
+    setServerNotifications((prev) => prev.filter((item) => item.id !== id));
+    void deleteUserNotification(authUser.uid, id).catch(() => setServerNotifications(snapshot));
+  };
+
+  const handleToggleNotificationRead = (id: string, isRead: boolean) => {
+    if (isPreview || !authUser?.uid) return;
+    const snapshot = serverNotifications;
+    setServerNotifications((prev) => prev.map((item) => (item.id === id ? { ...item, isRead } : item)));
+    void setUserNotificationRead(authUser.uid, id, isRead).catch(() => setServerNotifications(snapshot));
+  };
+
+  const handleMarkAllNotificationsRead = () => {
+    if (isPreview || !authUser?.uid) return;
+    const snapshot = serverNotifications;
+    setServerNotifications((prev) => prev.map((item) => ({ ...item, isRead: true })));
+    void markAllUserNotificationsRead(authUser.uid).catch(() => setServerNotifications(snapshot));
+  };
+
+  const mappedActivity: Activity[] = isPreview
+    ? feeds[activityKey] ?? readActivity(activityKey)
+    : serverNotifications.map((item) => ({
+        id: item.id,
+        title: item.message,
+        action: item.title,
+        at: item.createdAt,
+        isRead: item.isRead,
+      }));
   const [tasks, setTasks] = useState<SampleTask[]>(() => {
     if (isPreview) {
       return SAMPLE_TASKS;
@@ -991,10 +1089,13 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
 
         <div className="flex flex-col flex-1 min-w-0 min-h-0">
           <WorkspaceTopBar
-            activity={feeds[activityKey] ?? readActivity(activityKey)}
+            activity={mappedActivity}
             reminders={[...views.needsAttention.map(task => ({ task, label: "Needs attention" })), ...views.today.map(task => ({ task, label: "Due today" }))]}
             onOpenReminder={handleTaskClick}
             onClearActivity={clearActivity}
+            onDeleteActivity={isPreview ? undefined : handleDeleteNotification}
+            onToggleActivityRead={isPreview ? undefined : handleToggleNotificationRead}
+            onMarkAllServerRead={isPreview ? undefined : handleMarkAllNotificationsRead}
             notificationStorageKey={notificationStorageKey}
             isPreview={isPreview}
             basePath={basePath}
@@ -1258,7 +1359,9 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
                 element={
                   <ConverseView
                     onEditTask={handleTaskClick}
+                    onToggleTask={handleToggleTask}
                     dashboardTasks={filteredTasks}
+                    calendarEvents={calendar.events}
                     tasks={tasks}
                     onCreateTask={async (task) => {
                       if (!isPreview && !authUser?.uid) throw new Error('Sign-in required');

@@ -9,6 +9,7 @@ import { TasksModule } from './tasks/tasks.module';
 import { CalendarModule } from './calendar/calendar.module';
 import { CategoriesModule } from './categories/categories.module';
 import { PlanningModule } from './planning/planning.module';
+import { NotificationsModule } from './notifications/notifications.module';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { PlanningModule } from './planning/planning.module';
     CalendarModule,
     CategoriesModule,
     PlanningModule,
+    NotificationsModule,
   ],
 })
 export class AppModule {}

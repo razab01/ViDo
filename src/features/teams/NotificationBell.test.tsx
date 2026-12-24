@@ -187,5 +187,52 @@ describe('NotificationBell', () => {
     rerender(<NotificationBell invitations={[...sampleInvitations, inv2]} onRespond={vi.fn()} />);
     expect(screen.getByTestId('notification-badge')).toHaveTextContent('1');
   });
+
+  it('lets the user remove just one notification while keeping the other', () => {
+    const onDeleteActivity = vi.fn();
+    render(
+      <NotificationBell
+        invitations={[]}
+        onRespond={vi.fn()}
+        onDeleteActivity={onDeleteActivity}
+        activity={[
+          { id: 'n-1', title: 'Morning walk', action: 'Created', at: '2026-12-24T10:00:00Z', isRead: false },
+          { id: 'n-2', title: 'Call mom', action: 'Edited', at: '2026-12-24T10:05:00Z', isRead: false },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId('notification-badge')).toHaveTextContent('2');
+    fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+    fireEvent.click(screen.getAllByRole('button', { name: /remove notification/i })[0]);
+
+    expect(onDeleteActivity).toHaveBeenCalledWith('n-1');
+    expect(screen.getByText(/Edited.*Call mom/)).toBeVisible();
+  });
+
+  it('supports Unread tab filtering and per-item mark read toggle', () => {
+    const onToggleActivityRead = vi.fn();
+    render(
+      <NotificationBell
+        invitations={[]}
+        onRespond={vi.fn()}
+        onToggleActivityRead={onToggleActivityRead}
+        activity={[
+          { id: 'n-1', title: 'Old item', action: 'Completed', at: '2026-12-24T09:00:00Z', isRead: true },
+          { id: 'n-2', title: 'New item', action: 'Created', at: '2026-12-24T10:00:00Z', isRead: false },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId('notification-badge')).toHaveTextContent('1');
+    fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^unread/i }));
+
+    expect(screen.getByText(/Created.*New item/)).toBeVisible();
+    expect(screen.queryByText(/Completed.*Old item/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /mark as read/i }));
+    expect(onToggleActivityRead).toHaveBeenCalledWith('n-2', true);
+  });
 });
 

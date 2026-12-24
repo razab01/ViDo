@@ -153,3 +153,17 @@ model UserPlanningTargets {
   updatedAt DateTime @updatedAt
 }
 
+model UserNotification {
+  id        String   @id @default(uuid())
+  userId    String
+  type      String   @default("activity") // "activity" | "reminder" | "system"
+  title     String
+  message   String
+  taskId    String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, isRead, createdAt])
+  @@index([userId, createdAt])
+}
+
